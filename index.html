@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Studio Chat — your AI film crew, live</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>🎬 Studio Chat</h1>
+  <p class="tagline">Bring your own API key. Watch your film crew work — live.</p>
+  <span id="modeBadge" class="badge demo">DEMO MODE — no key needed</span>
+</header>
+
+<main>
+  <!-- LEFT: chat + settings -->
+  <section class="panel chat-panel">
+    <h2>Chat with Boss</h2>
+    <div id="chatLog" class="chat-log" aria-live="polite"></div>
+    <label for="ideaInput">Your film idea</label>
+    <textarea id="ideaInput" rows="3" placeholder="Example: A 40-second vertical short about a lighthouse keeper who befriends a storm cloud."></textarea>
+    <div class="row">
+      <button id="runBtn" class="primary">▶ Start production</button>
+      <button id="stopBtn" disabled>■ Stop</button>
+    </div>
+
+    <details class="settings" open>
+      <summary>🔑 API provider (your key, your browser only)</summary>
+      <p class="warn">⚠️ Your API key is stored <strong>only in this browser</strong> (localStorage) and sent <strong>only to the provider you choose</strong>. It never goes to any Studio Chat server — there is no server. Clear it any time with the button below. Leave the key empty to use Demo mode.</p>
+      <label for="providerSelect">Provider</label>
+      <select id="providerSelect"></select>
+      <label for="apiKeyInput">API key</label>
+      <input id="apiKeyInput" type="password" autocomplete="off" placeholder="Paste your key — or leave empty for Demo">
+      <label for="modelInput">Model</label>
+      <input id="modelInput" type="text" autocomplete="off">
+      <label for="endpointInput" id="endpointLabel" hidden>Custom endpoint (OpenAI-compatible base URL)</label>
+      <input id="endpointInput" type="text" autocomplete="off" placeholder="https://your-endpoint.example/v1" hidden>
+      <div class="row">
+        <button id="clearKeyBtn">Clear saved key</button>
+      </div>
+      <p class="hint" id="providerHint"></p>
+    </details>
+
+    <details class="settings">
+      <summary>➕ Add agent (infinite crew, no limit)</summary>
+      <label for="newAgentName">Name</label>
+      <input id="newAgentName" type="text" placeholder="Example: Lens">
+      <label for="newAgentJob">Job</label>
+      <input id="newAgentJob" type="text" placeholder="Example: Camera Director — angles, movement, light">
+      <label for="newAgentRules">Rules</label>
+      <textarea id="newAgentRules" rows="2" placeholder="Example: Never add or drop shots. Flag risky angles with a safe alternative."></textarea>
+      <label for="newAgentThinking">Thinking level</label>
+      <select id="newAgentThinking">
+        <option value="low">Low — fast, cheap</option>
+        <option value="medium" selected>Medium — normal work</option>
+        <option value="high">High — deep thinking</option>
+      </select>
+      <button id="addAgentBtn" class="primary">Add to crew</button>
+      <p class="hint">Custom agents join the production sequence after Vision and before Judge, so Judge still gates everything. There is no limit on crew size — more agents simply cost more API usage, shown on the cost meter.</p>
+    </details>
+  </section>
+
+  <!-- RIGHT: live studio window -->
+  <section class="panel studio-panel">
+    <h2>Live studio window</h2>
+    <div id="crew" class="crew"></div>
+
+    <div class="meter">
+      <h3>💰 Cost meter <span class="hint">(rough estimate)</span></h3>
+      <div id="costLines"></div>
+      <div class="cost-total">Estimated total: <strong id="costTotal">$0.0000</strong> · <span id="tokenTotal">0 tokens</span></div>
+    </div>
+
+    <h3>Activity feed</h3>
+    <div id="activityFeed" class="activity" aria-live="polite"></div>
+
+    <h3>Live document window</h3>
+    <div id="docWindow" class="doc-window"><p class="hint">Documents appear here line by line as each agent writes them. Boss plans, Vision shot-lists, Judge stamps PASS or FAIL.</p></div>
+    <div class="row">
+      <button id="copyDocsBtn">Copy all documents</button>
+      <button id="downloadDocsBtn">Download production pack (.md)</button>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>Studio Chat Phase 1 · English only · Universal · Keys stay in your browser · Documents, not theatre: every agent produces a document the next one gates.</p>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
