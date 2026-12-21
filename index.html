@@ -87,16 +87,41 @@
     <div id="crew" class="crew"></div>
 
     <div class="meter">
-      <h3>💰 Cost meter <span class="hint">(rough estimate)</span></h3>
+      <h3>💰 Usage / cost meter <span class="hint">(estimate only)</span></h3>
+      <p class="hint">Estimated input/output tokens per agent for this session (since the last reset), using a rough characters ÷ 4 heuristic per agent message — not your provider's bill. Demo mode shows the same estimates and stays free with zero network requests.</p>
       <div id="costLines"></div>
-      <div class="cost-total">Estimated total: <strong id="costTotal">$0.0000</strong> · <span id="tokenTotal">0 tokens</span></div>
+      <div class="cost-total">Estimated total: <strong id="costTotal">$0.0000</strong> · <span id="tokenTotal">~0 in + ~0 out tokens (est.)</span></div>
+      <div class="price-row">
+        <div>
+          <label for="inputPriceInput">Your price / 1M input tokens ($, optional)</label>
+          <input id="inputPriceInput" type="number" min="0" step="any" inputmode="decimal" placeholder="auto">
+        </div>
+        <div>
+          <label for="outputPriceInput">Your price / 1M output tokens ($, optional)</label>
+          <input id="outputPriceInput" type="number" min="0" step="any" inputmode="decimal" placeholder="auto">
+        </div>
+      </div>
+      <p class="hint" id="usagePriceNote"></p>
+      <div class="row">
+        <button id="resetUsageBtn">Reset meter</button>
+      </div>
+    </div>
+
+    <div class="meter">
+      <h3>⭐ Judge reward stars</h3>
+      <p class="hint">After Judge's QC document lands, award 1-5 stars under each agent's document in the live document window. Per-agent totals and averages show here and on the crew cards, across productions. Stars are project memory stored <strong>only in this browser</strong> (separate from your settings and key), they are included in the downloaded Markdown pack, and they are <strong>never included in the shareable setup export</strong>. Re-rating a document replaces its stars instead of double-counting.</p>
+      <div id="starLines"></div>
+      <div class="cost-total"><span id="starTotal">Stored only in this browser.</span></div>
+      <div class="row">
+        <button id="clearStarsBtn">Clear all stars</button>
+      </div>
     </div>
 
     <h3>Activity feed</h3>
     <div id="activityFeed" class="activity" aria-live="polite"></div>
 
     <h3>Live document window</h3>
-    <div id="docWindow" class="doc-window"><p class="hint">Documents appear here line by line as each agent writes them. Boss plans, Vision shot-lists, Lens specs camera and light, Cut plans the edit, Memory locks continuity, Judge stamps PASS or FAIL.</p></div>
+    <div id="docWindow" class="doc-window"><p class="hint">Documents appear here line by line as each agent writes them. Boss plans, Vision shot-lists, Lens specs camera and light, Cut plans the edit, Memory locks continuity, Judge stamps PASS or FAIL — then award 1-5 stars under each document.</p></div>
     <div class="row">
       <button id="copyDocsBtn">Copy all documents</button>
       <button id="downloadDocsBtn">Download conversation + documents pack (.md)</button>
@@ -105,7 +130,7 @@
 </main>
 
 <footer>
-  <p>Studio Chat Phase 2 · English only · Universal · Keys and project memory stay in your browser · Documents, not theatre: every agent produces a document the next one gates.</p>
+  <p>Studio Chat Phase 2 · English only · Universal · Keys, project memory and reward stars stay in your browser · Documents, not theatre: every agent produces a document the next one gates.</p>
 </footer>
 <script src="app.js"></script>
 </body>

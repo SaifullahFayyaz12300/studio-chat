@@ -1,5 +1,9 @@
 # Studio Chat
 
+![Studio crew making a film — proof](assets/proof.gif)
+
+*Proof: the crew at work, rendered by reelcrew. [Try the live demo](https://saifullahfayyaz12300.github.io/studio-chat/) — no key needed.*
+
 Live repo: https://github.com/SaifullahFayyaz12300/studio-chat
 
 Live demo (GitHub Pages, no key needed):
@@ -68,8 +72,17 @@ document window line by line where the provider supports streaming.
   an imported file are stripped and ignored.
 - Never paste your key into chat, screenshots, or issues. Anyone with
   the key can spend your API credit.
-- Cost shown in the app is a **rough estimate** from token counts, not
-  your provider's bill. Check your provider dashboard for real usage.
+- Cost shown in the app is a **rough estimate** (characters ÷ 4 token
+  heuristic), not your provider's bill. Check your provider dashboard
+  for real usage.
+- **Usage prices never contain your key.** The optional input/output
+  prices are stored only in this browser under a separate storage key
+  from your settings, and are never included in setup exports or
+  project memory.
+- **Reward stars never contain your key.** Stars are project memory
+  stored only in this browser under their own storage key. They are
+  included in the downloaded Markdown pack, and deliberately never
+  included in the shareable setup export.
 
 ## Features in Phase 2
 
@@ -84,7 +97,15 @@ document window line by line where the provider supports streaming.
 - **Activity feed** — who is doing what, in plain words.
 - **Thinking level per agent** — Low / Medium / High, set per agent
   according to the API you bring.
-- **Cost meter** — estimated tokens and cost per agent, live.
+- **Usage / cost meter** — estimated input and output tokens per agent
+  and in total for the session (since the last reset), live as each
+  agent works. Tokens are a rough characters ÷ 4 estimate per agent
+  message, clearly labelled as an estimate. Enter your own price per
+  1M input and output tokens (optional; blank uses a rough blended
+  provider estimate, and 0 is respected for free/local models) to see
+  the estimated cost, and use **Reset meter** to start counting from
+  zero. Demo mode shows the same estimates while staying free and
+  making zero network requests.
 - **Infinite agents** — add unlimited custom agents (name, job, rules,
   thinking level). They join the sequence after Memory and before
   Judge, so everything still gets gated. No hard limit; more agents simply cost more API
@@ -102,8 +123,18 @@ document window line by line where the provider supports streaming.
   capped, restored text is escaped (never injected as HTML), and the
   **Clear project memory** button removes it. **Your API key is never
   stored in project memory.**
+- **Judge reward stars** — after Judge's QC document lands, award
+  1-5 stars under each agent's document. Per-agent totals and averages
+  show on the crew cards and in the stars panel, across productions;
+  re-rating the same document replaces its stars instead of
+  double-counting, and **Clear all stars** wipes the ledger. Stars are
+  project memory: stored only in this browser (the current project's
+  ratings also ride in project memory, so they restore next visit),
+  included in the Markdown pack, and never included in the setup
+  export. Awarding stars is local-only, so demo mode still makes zero
+  network requests.
 - **Copy documents / download the conversation + documents pack** as
-  Markdown.
+  Markdown (including any stars awarded).
 - **English only, universal** — any film, genre, model, user.
 
 ## The crew
@@ -125,9 +156,12 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
 
 - **Phase 2 (done):** full crew — Lens, Cut and Memory joined Boss,
   Vision and Judge; setup export/import; project memory across
-  sessions (browser-local, no API key).
-- **Next:** reward system (Judge awards stars), live preview
-  storyboard, voice mode.
+  sessions (browser-local, no API key); usage / cost meter with
+  per-agent estimated input/output tokens, your own optional prices
+  (browser-local only) and a reset; Judge reward stars (1-5 per agent
+  document after Judge's gate, per-agent totals/averages, browser-local
+  project memory, in the Markdown pack but never the setup export).
+- **Next:** live preview storyboard, voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.
 - **Our own MCP server:** a filmmaking MCP exposing the

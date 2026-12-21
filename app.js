@@ -44,17 +44,125 @@ let agents = [
 
 const $ = (id) => document.getElementById(id);
 const els = {};
-["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","newAgentName","newAgentJob","newAgentRules","newAgentThinking","addAgentBtn","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn"]
+["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","newAgentName","newAgentJob","newAgentRules","newAgentThinking","addAgentBtn","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","starLines","starTotal","clearStarsBtn"]
   .forEach(id => els[id] = $(id));
 
 let running = false, abortController = null;
 let documents = []; // {agent, title, text}
 let conversation = []; // {who, text} — for the Markdown pack export
-let costs = {};     // agentId -> {tokens, cost}
+let usage = {};     // agentId -> {inputChars, outputChars} this session, since last reset
+let starLedger = []; // cleaned star entries, browser-local (see STARS_KEY below)
+let currentRunId = ""; // identifies this production so re-rating replaces, never double-counts
+let currentIdea = "";
+let starsUnlocked = false; // true once Judge's document has landed
 
 function esc(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function sleep(ms){ return new Promise(r => setTimeout(r, ms)); }
-function estimateTokens(text){ return Math.max(1, Math.ceil(String(text).length / 4)); }
+/* USAGE PURE START — no DOM, no network; unit-testable by extraction.
+   Token counts are ESTIMATES: characters / 4 per agent message. Chars are
+   accumulated across streamed chunks first, so chunking never inflates the
+   estimate. Prices are $ per 1M tokens; null means "use the rough provider
+   estimate", while an explicit 0 (e.g. a free local model) is respected. */
+function estimateTokens(text){
+  const len = String(text == null ? "" : text).length;
+  return len ? Math.ceil(len / 4) : 0;
+}
+function tokensFromChars(chars){ return chars > 0 ? Math.ceil(chars / 4) : 0; }
+function parseUsagePrice(value){
+  if (value == null || String(value).trim() === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? Math.min(n, 100000) : null;
+}
+function usageEntryTokens(entry){
+  const input = tokensFromChars((entry && entry.inputChars) || 0);
+  const output = tokensFromChars((entry && entry.outputChars) || 0);
+  return { input, output, total: input + output };
+}
+function usageEntryCost(entry, prices){
+  const t = usageEntryTokens(entry);
+  return (t.input / 1e6) * prices.input + (t.output / 1e6) * prices.output;
+}
+/* USAGE PURE END */
+
+/* STARS PURE START — no DOM, no network; unit-testable by extraction.
+   Judge reward stars: the user awards 1-5 stars per agent document after
+   Judge's document lands. Entries are browser-local project memory only:
+   they may travel in the Markdown pack, but are never part of the shareable
+   studio setup export, and no API key is ever read or stored here. */
+const STAR_MIN = 1, STAR_MAX = 5, STAR_LEDGER_CAP = 500;
+function cleanStarText(value, max){
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+function cleanStarRating(value){
+  if (typeof value === "boolean" || value == null || value === "") return null;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= STAR_MIN && n <= STAR_MAX ? n : null;
+}
+function cleanStarEntry(raw){
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const stars = cleanStarRating(raw.stars);
+  const agent = cleanStarText(raw.agent, 80);
+  if (!stars || !agent) return null;
+  const agentId = cleanStarText(raw.agentId, 80).toLowerCase().replace(/[^a-z0-9_-]/g, "-")
+    || agent.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "agent";
+  const runId = cleanStarText(raw.runId, 80);
+  const title = cleanStarText(raw.title, 200) || "Document";
+  const awardedRaw = cleanStarText(raw.awardedAt, 40);
+  return {
+    id: cleanStarText(raw.id, 200) || `${runId || "run"}:${agentId}`,
+    runId, agentId, agent, title, stars,
+    awardedAt: awardedRaw && !isNaN(Date.parse(awardedRaw)) ? new Date(awardedRaw).toISOString() : ""
+  };
+}
+function cleanStarLedger(data){
+  const byId = new Map();
+  (Array.isArray(data) ? data : []).forEach(raw => {
+    const entry = cleanStarEntry(raw);
+    if (entry) byId.set(entry.id, entry); /* last rating for a document wins */
+  });
+  return [...byId.values()].slice(-STAR_LEDGER_CAP);
+}
+/* Re-rating the same document replaces its entry instead of double-counting. */
+function upsertStarRating(entries, rawEntry){
+  const entry = cleanStarEntry(rawEntry);
+  const ledger = cleanStarLedger(entries);
+  if (!entry) return ledger;
+  return cleanStarLedger([...ledger.filter(e => e.id !== entry.id), entry]);
+}
+function aggregateStars(entries){
+  const totals = {};
+  cleanStarLedger(entries).forEach(e => {
+    const t = totals[e.agentId] || (totals[e.agentId] =
+      { agentId: e.agentId, agent: e.agent, total: 0, count: 0, average: 0 });
+    t.agent = e.agent;
+    t.total += e.stars;
+    t.count += 1;
+    t.average = t.total / t.count;
+  });
+  return totals;
+}
+function starSummaryList(entries){
+  return Object.values(aggregateStars(entries))
+    .sort((a, b) => b.average - a.average || b.total - a.total || a.agent.localeCompare(b.agent));
+}
+function formatStarAverage(average){
+  return average > 0 ? average.toFixed(1) : "—";
+}
+function starGlyphs(rating){
+  const n = cleanStarRating(Math.round(Number(rating))) || 0;
+  return "★".repeat(n) + "☆".repeat(STAR_MAX - n);
+}
+function formatStarsMarkdown(entries){
+  const list = starSummaryList(entries);
+  if (!list.length) return [];
+  const lines = ["## Judge reward stars", "",
+    "Stars awarded by the user after Judge's document (1-5 per agent document, stored only in their browser).", ""];
+  list.forEach(t => lines.push(
+    `- **${t.agent}**: ${starGlyphs(t.average)} ${formatStarAverage(t.average)}/5 average · ${t.total} star(s) total · ${t.count} rating(s)`));
+  lines.push("");
+  return lines;
+}
+/* STARS PURE END */
 
 /* EXPORT-IMPORT PURE START — no DOM, no network; unit-testable by extraction.
    A studio setup is shareable configuration ONLY: provider, model, endpoint,
@@ -172,9 +280,17 @@ function buildMarkdownPack(input){
     lines.push(`**${cleanString(m && m.who, 80) || "Studio"}:** ${String((m && m.text) || "")}`, ""));
   else lines.push("_No conversation yet._", "");
   lines.push("## Documents", "");
-  if (docs.length) docs.forEach(d =>
-    lines.push(`### ${String((d && d.agent) || "Agent")} — ${String((d && d.title) || "Document")}`, "", String((d && d.text) || "").trim(), ""));
+  if (docs.length) docs.forEach(d => {
+    const stars = d && Number.isInteger(Number(d.stars)) && Number(d.stars) >= 1 && Number(d.stars) <= 5
+      ? ` — ${"★".repeat(Number(d.stars))}${"☆".repeat(5 - Number(d.stars))} (${Number(d.stars)}/5)` : "";
+    lines.push(`### ${String((d && d.agent) || "Agent")} — ${String((d && d.title) || "Document")}${stars}`, "", String((d && d.text) || "").trim(), "");
+  });
   else lines.push("_No documents yet — run a production first._", "");
+  /* Stars are project memory, so their summary may travel in this pack.
+     Only pre-formatted summary lines are picked — never settings or keys. */
+  const starLines = (Array.isArray(src.starLines) ? src.starLines : [])
+    .map(l => cleanString(l, 500)).filter(Boolean);
+  if (starLines.length) lines.push(...starLines);
   return lines.join("\n");
 }
 
@@ -201,12 +317,19 @@ function cleanProjectMemoryFields(src){
     .filter(m => m.text);
   const documents = (Array.isArray(src.documents) ? src.documents : [])
     .slice(0, PROJECT_MEMORY_CAPS.documents)
-    .map(d => ({ agent: cleanString(d && d.agent, 80) || "Agent",
-                 title: cleanString(d && d.title, 200) || "Document",
-                 text: cleanString(d && d.text, PROJECT_MEMORY_CAPS.documentText) }))
+    .map(d => {
+      const stars = d && Number.isInteger(Number(d.stars)) && Number(d.stars) >= 1 && Number(d.stars) <= 5
+        ? Number(d.stars) : null;
+      return { agentId: cleanString(d && d.agentId, 80),
+               agent: cleanString(d && d.agent, 80) || "Agent",
+               title: cleanString(d && d.title, 200) || "Document",
+               text: cleanString(d && d.text, PROJECT_MEMORY_CAPS.documentText),
+               stars };
+    })
     .filter(d => d.text);
   return {
     idea: cleanString(src.idea, PROJECT_MEMORY_CAPS.idea),
+    runId: cleanString(src.runId, 80),
     conversation, documents,
     verdict: parseVerdict(documents, src.verdict)
   };
@@ -256,6 +379,7 @@ function saveSettings(){
   };
   localStorage.setItem("studioChatSettings", JSON.stringify(s));
   updateModeBadge();
+  renderCosts(); /* provider/key changes affect fallback price + demo label */
 }
 function isDemo(){ return !els.apiKeyInput.value.trim(); }
 function updateModeBadge(){
@@ -283,6 +407,7 @@ function renderCrew(){
       <div class="job">${esc(a.job)}</div>
       <div class="typing-bar"><i></i></div>
       <div class="state" id="state-${esc(a.id)}">Waiting</div>
+      <div class="agent-stars" id="stars-${esc(a.id)}">${esc(agentStarsText(a.id))}</div>
       <label style="margin:0;font-size:12px">Thinking
         <select data-agent="${esc(a.id)}" class="thinkingSelect">
           ${Object.entries(THINKING).map(([v,t]) => `<option value="${v}" ${a.thinking===v?"selected":""}>${t.label}</option>`).join("")}
@@ -341,11 +466,12 @@ function openDocument(agent, title){
   if (documents.length === 0) els.docWindow.innerHTML = "";
   const wrap = document.createElement("div");
   wrap.className = "doc";
-  wrap.innerHTML = `<h4>${esc(agent.avatar || "🤖")} ${esc(agent.name)} — ${esc(title)}</h4><pre class="cursor"></pre>`;
+  wrap.innerHTML = `<h4>${esc(agent.avatar || "🤖")} ${esc(agent.name)} — ${esc(title)}</h4><pre class="cursor"></pre><div class="star-row" data-doc-index="${documents.length}"></div>`;
   els.docWindow.appendChild(wrap);
   const pre = wrap.querySelector("pre");
-  const doc = { agent: agent.name, title, text: "" };
+  const doc = { agentId: agent.id, agent: agent.name, title, text: "", stars: null };
   documents.push(doc);
+  renderStarRow(wrap.querySelector(".star-row"), doc);
   return {
     append(chunk){
       doc.text += chunk;
@@ -355,22 +481,125 @@ function openDocument(agent, title){
     close(){ pre.classList.remove("cursor"); }
   };
 }
-function addCost(agent, tokens){
-  const p = PROVIDERS[els.providerSelect.value];
-  const c = costs[agent.id] || (costs[agent.id] = { tokens: 0, cost: 0 });
-  c.tokens += tokens;
-  c.cost += (tokens / 1e6) * p.ratePer1M;
+/* Usage prices live under their own browser-local key: only the two optional
+   numbers are stored — never an API key, and they are not part of the setup
+   export or project memory. */
+const USAGE_PRICES_KEY = "studioChatUsagePrices";
+function loadUsagePrices(){
+  try {
+    const p = JSON.parse(localStorage.getItem(USAGE_PRICES_KEY) || "{}");
+    const input = parseUsagePrice(p.inputPricePer1M);
+    const output = parseUsagePrice(p.outputPricePer1M);
+    if (input !== null) els.inputPriceInput.value = input;
+    if (output !== null) els.outputPriceInput.value = output;
+  } catch(e) { /* fresh start: rough provider estimate applies */ }
+}
+function saveUsagePrices(){
+  try {
+    localStorage.setItem(USAGE_PRICES_KEY, JSON.stringify({
+      inputPricePer1M: parseUsagePrice(els.inputPriceInput.value),
+      outputPricePer1M: parseUsagePrice(els.outputPriceInput.value)
+    }));
+  } catch(e) { /* storage blocked: prices still apply for this session */ }
+}
+function getUsagePrices(){
+  const fallback = PROVIDERS[els.providerSelect.value].ratePer1M;
+  const input = parseUsagePrice(els.inputPriceInput.value);
+  const output = parseUsagePrice(els.outputPriceInput.value);
+  return {
+    input: input === null ? fallback : input,
+    output: output === null ? fallback : output,
+    custom: input !== null || output !== null,
+    fallback
+  };
+}
+function recordUsageText(agent, direction, text){
+  if (!text) return;
+  const entry = usage[agent.id] || (usage[agent.id] = { inputChars: 0, outputChars: 0 });
+  entry[direction + "Chars"] += String(text).length;
   renderCosts();
 }
 function renderCosts(){
+  const prices = getUsagePrices();
+  let totalCost = 0, totalInput = 0, totalOutput = 0;
   els.costLines.innerHTML = agents.map(a => {
-    const c = costs[a.id] || { tokens: 0, cost: 0 };
-    return `<div class="cost-line"><span>${esc(a.avatar || "🤖")} ${esc(a.name)} · ${THINKING[a.thinking].label}</span><span>${c.tokens.toLocaleString()} tok · $${c.cost.toFixed(4)}</span></div>`;
+    const entry = usage[a.id];
+    const t = usageEntryTokens(entry);
+    const cost = usageEntryCost(entry, prices);
+    totalCost += cost; totalInput += t.input; totalOutput += t.output;
+    return `<div class="cost-line"><span>${esc(a.avatar || "🤖")} ${esc(a.name)} · ${THINKING[a.thinking].label}</span><span>~${t.input.toLocaleString()} in · ~${t.output.toLocaleString()} out tok · $${cost.toFixed(4)}</span></div>`;
   }).join("");
-  const total = Object.values(costs).reduce((s,c) => s + c.cost, 0);
-  const tokens = Object.values(costs).reduce((s,c) => s + c.tokens, 0);
-  els.costTotal.textContent = "$" + total.toFixed(4) + (isDemo() ? " (demo — free)" : "");
-  els.tokenTotal.textContent = tokens.toLocaleString() + " tokens (est.)";
+  els.costTotal.textContent = "$" + totalCost.toFixed(4) + (isDemo() ? " (demo — free)" : "");
+  els.tokenTotal.textContent =
+    `~${totalInput.toLocaleString()} in + ~${totalOutput.toLocaleString()} out = ~${(totalInput + totalOutput).toLocaleString()} tokens (est., chars ÷ 4)`;
+  els.inputPriceInput.placeholder = `auto (~$${prices.fallback.toFixed(2)})`;
+  els.outputPriceInput.placeholder = `auto (~$${prices.fallback.toFixed(2)})`;
+  els.usagePriceNote.textContent = prices.custom
+    ? `Using your prices where entered ($${prices.input}/1M input, $${prices.output}/1M output; blank fields use the rough provider estimate). Stored only in this browser, never exported, no API key involved.`
+    : `Leave prices blank to use a rough blended provider estimate (~$${prices.fallback.toFixed(2)}/1M tokens), or enter your model's real input/output prices. Stored only in this browser, never exported, no API key involved.`;
+}
+
+/* ---------- Judge reward stars (browser only, never the API key) ----------
+   Stars are project memory: the ledger lives under its own browser-local
+   key, each document's rating also rides in project memory, and the summary
+   may be included in the Markdown pack. Stars are deliberately NOT part of
+   the shareable studio setup export. Awarding is local-only, so demo mode
+   still makes zero network requests. */
+const STARS_KEY = "studioChatStars";
+function loadStars(){
+  try { starLedger = cleanStarLedger(JSON.parse(localStorage.getItem(STARS_KEY) || "[]")); }
+  catch(e) { starLedger = []; }
+}
+function saveStars(){
+  try { localStorage.setItem(STARS_KEY, JSON.stringify(starLedger)); }
+  catch(e) { feed("<b>Stars could not be saved</b> in this browser (storage full or blocked). They still show for this session."); }
+}
+function agentStarsText(agentId){
+  const t = aggregateStars(starLedger)[agentId];
+  return t ? `${starGlyphs(t.average)} ${formatStarAverage(t.average)}/5 · ${t.total}★ total (${t.count})`
+           : "☆☆☆☆☆ no stars yet";
+}
+function renderStars(){
+  agents.forEach(a => {
+    const el = $("stars-" + a.id);
+    if (el) el.textContent = agentStarsText(a.id);
+  });
+  const list = starSummaryList(starLedger);
+  els.starLines.innerHTML = list.length
+    ? list.map(t => `<div class="cost-line"><span>${esc(t.agent)}</span><span>${esc(starGlyphs(t.average))} ${formatStarAverage(t.average)}/5 avg · ${t.total}★ total · ${t.count} rating(s)</span></div>`).join("")
+    : `<p class="hint">No stars awarded yet. Finish a production — after Judge's document, award 1-5 stars under each agent's document.</p>`;
+  const total = list.reduce((sum, t) => sum + t.total, 0);
+  const count = list.reduce((sum, t) => sum + t.count, 0);
+  els.starTotal.textContent = count
+    ? `${total} star(s) awarded across ${count} rating(s), stored only in this browser.`
+    : "Stored only in this browser.";
+}
+function renderStarRow(row, doc){
+  if (!row || !doc) return;
+  const buttons = [1, 2, 3, 4, 5].map(n =>
+    `<button type="button" class="star-btn${doc.stars && n <= doc.stars ? " selected" : ""}" data-stars="${n}" ${starsUnlocked ? "" : "disabled"} aria-label="Award ${n} star(s) to ${esc(doc.agent)}" title="Award ${n} star(s)">${doc.stars && n <= doc.stars ? "★" : "☆"}</button>`).join("");
+  row.innerHTML = `<span class="star-label">${starsUnlocked ? "Your stars:" : "Stars unlock after Judge:"}</span>${buttons}` +
+    (doc.stars ? `<span class="star-hint">${doc.stars}/5 awarded — tap again to change</span>` : "");
+}
+function updateStarRows(){
+  els.docWindow.querySelectorAll(".star-row").forEach(row =>
+    renderStarRow(row, documents[Number(row.dataset.docIndex)]));
+}
+function awardStars(doc, rating){
+  const stars = cleanStarRating(rating);
+  if (!doc || !stars || !starsUnlocked) return;
+  if (!currentRunId) currentRunId = "run-" + Date.now().toString(36);
+  doc.stars = stars;
+  starLedger = upsertStarRating(starLedger, {
+    runId: currentRunId, agentId: doc.agentId, agent: doc.agent,
+    title: doc.title, stars, awardedAt: new Date().toISOString()
+  });
+  saveStars();
+  renderStars();
+  updateStarRows();
+  if (documents.length) saveProjectMemory(currentIdea || els.ideaInput.value);
+  const t = aggregateStars(starLedger)[doc.agentId];
+  feed(`<b>${esc(doc.agent)}</b> awarded <b>${stars}★</b> for ${esc(doc.title)} — now ${t ? `${formatStarAverage(t.average)}/5 average, ${t.total}★ total` : ""}. Stars stay in this browser.`);
 }
 
 /* ---------- demo mode: canned crew, zero network ---------- */
@@ -459,7 +688,7 @@ async function runDemoAgent(agent, idea, prior, doc){
   for (const line of lines){
     if (!running) throw new Error("Stopped");
     doc.append(line + "\n");
-    addCost(agent, estimateTokens(line));
+    recordUsageText(agent, "output", line + "\n");
     await sleep(260 + Math.random() * 320);
   }
   return text;
@@ -499,7 +728,7 @@ async function streamOpenAICompatible(agent, idea, prior, doc){
     try {
       const j = JSON.parse(data);
       const chunk = j.choices?.[0]?.delta?.content || "";
-      if (chunk) { full += chunk; doc.append(chunk); addCost(agent, estimateTokens(chunk)); }
+      if (chunk) { full += chunk; doc.append(chunk); recordUsageText(agent, "output", chunk); }
     } catch(e) { /* keepalive line */ }
   });
   return full;
@@ -528,7 +757,7 @@ async function streamAnthropic(agent, idea, prior, doc){
     try {
       const j = JSON.parse(data);
       if (j.type === "content_block_delta" && j.delta?.text) {
-        full += j.delta.text; doc.append(j.delta.text); addCost(agent, estimateTokens(j.delta.text));
+        full += j.delta.text; doc.append(j.delta.text); recordUsageText(agent, "output", j.delta.text);
       }
     } catch(e) { /* ping */ }
   });
@@ -553,7 +782,7 @@ async function streamGemini(agent, idea, prior, doc){
     try {
       const j = JSON.parse(data);
       const chunk = (j.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("");
-      if (chunk) { full += chunk; doc.append(chunk); addCost(agent, estimateTokens(chunk)); }
+      if (chunk) { full += chunk; doc.append(chunk); recordUsageText(agent, "output", chunk); }
     } catch(e) { /* partial */ }
   });
   return full;
@@ -578,7 +807,6 @@ async function readSSE(res, onData){
   }
 }
 async function runLiveAgent(agent, idea, prior, doc){
-  addCost(agent, estimateTokens(systemPrompt(agent) + userPrompt(agent, idea, prior)));
   const kind = PROVIDERS[els.providerSelect.value].kind;
   if (kind === "anthropic") return streamAnthropic(agent, idea, prior, doc);
   if (kind === "gemini") return streamGemini(agent, idea, prior, doc);
@@ -595,7 +823,7 @@ function projectMemoryStatusText(memory){
 }
 function saveProjectMemory(idea){
   try {
-    const memory = buildProjectMemory({ idea: idea || els.ideaInput.value, conversation, documents });
+    const memory = buildProjectMemory({ idea: idea || els.ideaInput.value, runId: currentRunId, conversation, documents });
     if (!memory.idea && !memory.documents.length) return;
     localStorage.setItem(PROJECT_MEMORY_KEY, JSON.stringify(memory));
     els.projectMemoryStatus.textContent = projectMemoryStatusText(memory);
@@ -616,14 +844,18 @@ function restoreProjectMemory(){
   els.chatLog.innerHTML = "";
   conversation.forEach(m => renderChatMessage(m.who, m.text, m.who === "You"));
   documents = memory.documents.slice();
+  currentIdea = memory.idea;
+  currentRunId = memory.runId || ("restored-" + memory.savedAt);
+  starsUnlocked = documents.some(d => d.agentId === "judge" || d.agent === "Judge");
   els.docWindow.innerHTML = "";
-  documents.forEach(d => {
-    const agent = agents.find(a => a.name === d.agent);
+  documents.forEach((d, i) => {
+    const agent = agents.find(a => a.id === d.agentId) || agents.find(a => a.name === d.agent);
     const wrap = document.createElement("div");
     wrap.className = "doc";
-    wrap.innerHTML = `<h4>${esc((agent && agent.avatar) || "🤖")} ${esc(d.agent)} — ${esc(d.title)}</h4><pre></pre>`;
+    wrap.innerHTML = `<h4>${esc((agent && agent.avatar) || "🤖")} ${esc(d.agent)} — ${esc(d.title)}</h4><pre></pre><div class="star-row" data-doc-index="${i}"></div>`;
     wrap.querySelector("pre").textContent = d.text;
     els.docWindow.appendChild(wrap);
+    renderStarRow(wrap.querySelector(".star-row"), d);
   });
   els.projectMemoryStatus.textContent = projectMemoryStatusText(memory);
   feed(`<b>Project memory restored</b> — last project from ${esc(new Date(memory.savedAt).toLocaleString())}, ${memory.documents.length} document(s)${memory.verdict ? `, Judge verdict <b>${esc(memory.verdict)}</b>` : ""}. Saved only in this browser; no API key is stored in project memory.`);
@@ -643,7 +875,10 @@ async function runProduction(){
   running = true;
   abortController = new AbortController();
   els.runBtn.disabled = true; els.stopBtn.disabled = false;
-  documents = []; costs = {}; els.docWindow.innerHTML = ""; els.activityFeed.innerHTML = "";
+  currentIdea = idea;
+  currentRunId = "run-" + Date.now().toString(36) + "-" + Math.floor(Math.random() * 1e6).toString(36);
+  starsUnlocked = false;
+  documents = []; els.docWindow.innerHTML = ""; els.activityFeed.innerHTML = "";
   agents.forEach(a => { setAgentState(a, "", "Waiting"); const s = $("stamp-" + a.id); if (s) s.className = "stamp"; });
   renderCosts();
   chat("You", idea, true);
@@ -651,7 +886,7 @@ async function runProduction(){
     ? "<b>Demo mode</b> — simulated crew, zero network requests, free."
     : `<b>Live</b> — ${esc(PROVIDERS[els.providerSelect.value].label)}, model <b>${esc(els.modelInput.value.trim())}</b>. Key sent only to that provider.`);
   const order = sequence();
-  feed(`Crew order: <b>${order.map(a => esc(a.name)).join(" → ")}</b>. Estimated cost shown live; thinking levels set per agent.`);
+  feed(`Crew order: <b>${order.map(a => esc(a.name)).join(" → ")}</b>. Estimated input/output tokens and cost shown live on the meter (this session, since last reset); thinking levels set per agent.`);
   try {
     for (let i = 0; i < order.length; i++){
       const agent = order[i];
@@ -664,6 +899,9 @@ async function runProduction(){
       const TITLES = { boss: "Production Plan", vision: "Shot List", lens: "Camera + Lighting Spec", cut: "Edit Plan", memory: "Continuity Lock Sheet", judge: "QC Gate" };
       const title = TITLES[agent.id] || agent.job;
       const doc = openDocument(agent, title);
+      /* Estimated input for this agent's message (chars / 4). Recorded the
+         same way in demo and live mode; in demo nothing is sent anywhere. */
+      recordUsageText(agent, "input", systemPrompt(agent) + "\n" + userPrompt(agent, idea, prior));
       const text = isDemo() ? await runDemoAgent(agent, idea, prior, doc) : await runLiveAgent(agent, idea, prior, doc);
       doc.close();
       if (!text.trim()) throw new Error(agent.name + " returned an empty document. Check model name and key.");
@@ -677,12 +915,15 @@ async function runProduction(){
         const pass = /VERDICT:\s*PASS/i.test(text);
         showStamp(agent, pass);
         setAgentState(agent, pass ? "done" : "failed", pass ? "VERDICT: PASS ✓" : "VERDICT: FAIL — fixes required");
-        chat("Judge", pass ? "Gate passed. Read the QC document for any required fixes before generating." : "Gate failed. Fix the named defects and run again — nobody generates past a FAIL.");
+        starsUnlocked = true;
+        updateStarRows();
+        feed("<b>Judge reward stars unlocked</b> — award 1-5 stars under each agent's document. Totals and averages show on the crew cards and the stars panel; stars stay in this browser.");
+        chat("Judge", (pass ? "Gate passed. Read the QC document for any required fixes before generating." : "Gate failed. Fix the named defects and run again — nobody generates past a FAIL.") + " Stars are unlocked: award 1-5 under each document.");
       }
       saveProjectMemory(idea);
       await sleep(450);
     }
-    chat("Boss", "Production pack complete — plan, shot list, camera spec, edit plan, continuity locks and QC gate. Copy the documents, download the conversation + documents pack below the studio window, or export your studio setup (no API key) from the left panel. This project is saved in project memory in this browser only (no API key), so it is restored next visit. Still to come: rewards, live preview, voice mode and MCP.");
+    chat("Boss", "Production pack complete — plan, shot list, camera spec, edit plan, continuity locks and QC gate. Copy the documents, download the conversation + documents pack below the studio window, or export your studio setup (no API key) from the left panel. This project is saved in project memory in this browser only (no API key), so it is restored next visit. Award Judge reward stars under each document — they stay in this browser and ride along in the Markdown pack, never in the setup export. Still to come: live preview, voice mode and MCP.");
   } catch(err){
     const msg = err.name === "AbortError" ? "Stopped by you." : err.message;
     feed(`<b>Stopped:</b> ${esc(msg)}`);
@@ -730,6 +971,30 @@ els.clearProjectMemoryBtn.addEventListener("click", () => {
   els.projectMemoryStatus.textContent = projectMemoryStatusText(null);
   feed("<b>Project memory cleared</b> from this browser. The documents on screen stay until you run a new production" + (running ? ", and the running production will save again when its next document finishes." : "."));
 });
+[els.inputPriceInput, els.outputPriceInput].forEach(el => el.addEventListener("input", () => {
+  saveUsagePrices();
+  renderCosts();
+}));
+els.resetUsageBtn.addEventListener("click", () => {
+  usage = {};
+  renderCosts();
+  feed("<b>Usage meter reset</b> — estimated input/output tokens and cost now count from zero for this session. Your saved prices were kept.");
+});
+els.docWindow.addEventListener("click", (event) => {
+  const btn = event.target.closest(".star-btn");
+  if (!btn || btn.disabled) return;
+  const row = btn.closest(".star-row");
+  awardStars(documents[Number(row && row.dataset.docIndex)], btn.dataset.stars);
+});
+els.clearStarsBtn.addEventListener("click", () => {
+  starLedger = [];
+  documents.forEach(d => { d.stars = null; });
+  saveStars();
+  renderStars();
+  updateStarRows();
+  if (documents.length) saveProjectMemory(currentIdea || els.ideaInput.value);
+  feed("<b>All Judge reward stars cleared</b> from this browser. Documents, project memory and your saved key are untouched.");
+});
 els.runBtn.addEventListener("click", runProduction);
 els.stopBtn.addEventListener("click", () => { running = false; if (abortController) abortController.abort(); });
 els.addAgentBtn.addEventListener("click", () => {
@@ -740,7 +1005,7 @@ els.addAgentBtn.addEventListener("click", () => {
   renderCrew(); renderCosts(); saveSettings();
 });
 els.copyDocsBtn.addEventListener("click", async () => {
-  const text = documents.map(d => `## ${d.agent} — ${d.title}\n\n${d.text}`).join("\n\n");
+  const text = documents.map(d => `## ${d.agent} — ${d.title}${d.stars ? ` — ${starGlyphs(d.stars)} (${d.stars}/5)` : ""}\n\n${d.text}`).join("\n\n");
   if (!text) { chat("Boss", "No documents yet — run a production first."); return; }
   try { await navigator.clipboard.writeText(text); feed("<b>Documents copied</b> to clipboard."); }
   catch(e) { chat("Boss", "Copy blocked by the browser — use Download instead."); }
@@ -754,9 +1019,9 @@ function downloadText(filename, content, type){
 }
 els.downloadDocsBtn.addEventListener("click", () => {
   if (!documents.length && !conversation.length) { chat("Boss", "Nothing to download yet — run a production first."); return; }
-  const md = buildMarkdownPack({ conversation, documents, exportedAt: new Date().toISOString() });
+  const md = buildMarkdownPack({ conversation, documents, starLines: formatStarsMarkdown(starLedger), exportedAt: new Date().toISOString() });
   downloadText("studio-chat-conversation-and-documents.md", md, "text/markdown");
-  feed("<b>Conversation + documents pack downloaded</b> (.md). No API key is ever included.");
+  feed("<b>Conversation + documents pack downloaded</b> (.md), including any Judge reward stars. No API key is ever included.");
 });
 els.exportSetupBtn.addEventListener("click", () => {
   /* Only shareable settings are passed in — the API key is never read here. */
@@ -812,11 +1077,14 @@ els.importSetupInput.addEventListener("change", async () => {
 });
 
 loadSettings();
+loadUsagePrices();
+loadStars();
 if (!els.modelInput.value) els.modelInput.value = PROVIDERS[els.providerSelect.value].model;
 els.providerHint.textContent = PROVIDERS[els.providerSelect.value].hint;
 if (els.providerSelect.value === "custom") { els.endpointInput.hidden = false; els.endpointLabel.hidden = false; }
 renderCrew();
 renderCosts();
+renderStars();
 updateModeBadge();
 const restoredProject = restoreProjectMemory();
 if (!restoredProject) chat("Boss", "Welcome to the studio. Give me a film idea: I greenlight it, Vision locks the shot list, Lens specs camera and light, Cut plans the edit, Memory locks continuity, and Judge gates the pack. No API key? Demo mode runs the full crew free.");
