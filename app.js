@@ -44,7 +44,7 @@ let agents = [
 
 const $ = (id) => document.getElementById(id);
 const els = {};
-["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","newAgentName","newAgentJob","newAgentRules","newAgentThinking","addAgentBtn","exportSetupBtn","importSetupInput","importSetupStatus"]
+["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","newAgentName","newAgentJob","newAgentRules","newAgentThinking","addAgentBtn","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn"]
   .forEach(id => els[id] = $(id));
 
 let running = false, abortController = null;
@@ -177,6 +177,60 @@ function buildMarkdownPack(input){
   else lines.push("_No documents yet — run a production first._", "");
   return lines.join("\n");
 }
+
+/* Project memory: last project only, browser-local, separate from settings.
+   Only idea/conversation/documents/verdict are ever picked — key-like or
+   secret fields in the input are never copied, so they cannot be stored. */
+const PROJECT_MEMORY_SCHEMA = "studio-chat-project-memory";
+const PROJECT_MEMORY_VERSION = 1;
+const PROJECT_MEMORY_KEY = "studioChatProjectMemory";
+const PROJECT_MEMORY_CAPS = { idea: 2000, messages: 50, messageText: 1500, documents: 24, documentText: 12000 };
+function parseVerdict(documents, explicit){
+  if (explicit === "PASS" || explicit === "FAIL") return explicit;
+  for (let i = documents.length - 1; i >= 0; i--){
+    const m = /VERDICT:\s*(PASS|FAIL)/i.exec(documents[i].text || "");
+    if (m) return m[1].toUpperCase();
+  }
+  return null;
+}
+function cleanProjectMemoryFields(src){
+  const conversation = (Array.isArray(src.conversation) ? src.conversation : [])
+    .slice(-PROJECT_MEMORY_CAPS.messages)
+    .map(m => ({ who: cleanString(m && m.who, 80) || "Studio",
+                 text: cleanString(m && m.text, PROJECT_MEMORY_CAPS.messageText) }))
+    .filter(m => m.text);
+  const documents = (Array.isArray(src.documents) ? src.documents : [])
+    .slice(0, PROJECT_MEMORY_CAPS.documents)
+    .map(d => ({ agent: cleanString(d && d.agent, 80) || "Agent",
+                 title: cleanString(d && d.title, 200) || "Document",
+                 text: cleanString(d && d.text, PROJECT_MEMORY_CAPS.documentText) }))
+    .filter(d => d.text);
+  return {
+    idea: cleanString(src.idea, PROJECT_MEMORY_CAPS.idea),
+    conversation, documents,
+    verdict: parseVerdict(documents, src.verdict)
+  };
+}
+function buildProjectMemory(input){
+  const src = input && typeof input === "object" ? input : {};
+  const savedAtRaw = cleanString(src.savedAt, 40);
+  const savedAt = savedAtRaw && !isNaN(Date.parse(savedAtRaw))
+    ? new Date(savedAtRaw).toISOString() : new Date().toISOString();
+  return { schema: PROJECT_MEMORY_SCHEMA, version: PROJECT_MEMORY_VERSION, savedAt,
+           ...cleanProjectMemoryFields(src) };
+}
+function validateProjectMemory(data){
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  if (data.schema !== PROJECT_MEMORY_SCHEMA || data.version !== PROJECT_MEMORY_VERSION) return null;
+  const savedAtRaw = cleanString(data.savedAt, 40);
+  if (!savedAtRaw || isNaN(Date.parse(savedAtRaw))) return null;
+  /* Secret-looking fields anywhere in data are stripped by construction:
+     only the known fields below are picked into the cleaned copy. */
+  const cleaned = { schema: PROJECT_MEMORY_SCHEMA, version: PROJECT_MEMORY_VERSION,
+    savedAt: new Date(savedAtRaw).toISOString(), ...cleanProjectMemoryFields(data) };
+  if (!cleaned.idea && !cleaned.conversation.length && !cleaned.documents.length) return null;
+  return cleaned;
+}
 /* EXPORT-IMPORT PURE END */
 
 /* ---------- settings persistence (browser only) ---------- */
@@ -266,13 +320,16 @@ function showStamp(agent, pass){
 }
 
 /* ---------- chat, feed, documents, cost ---------- */
-function chat(who, text, isUser){
-  conversation.push({ who, text });
+function renderChatMessage(who, text, isUser){
   const div = document.createElement("div");
   div.className = "msg" + (isUser ? " user" : "");
   div.innerHTML = `<span class="who">${esc(who)}</span>${esc(text)}`;
   els.chatLog.appendChild(div);
   els.chatLog.scrollTop = els.chatLog.scrollHeight;
+}
+function chat(who, text, isUser){
+  conversation.push({ who, text });
+  renderChatMessage(who, text, isUser);
 }
 function feed(html){
   const div = document.createElement("div");
@@ -528,6 +585,51 @@ async function runLiveAgent(agent, idea, prior, doc){
   return streamOpenAICompatible(agent, idea, prior, doc);
 }
 
+
+/* ---------- project memory persistence (browser only, never the API key) ---------- */
+function projectMemoryStatusText(memory){
+  if (!memory) return "No project memory saved in this browser yet. Run a production and the last project is saved here automatically.";
+  const when = new Date(memory.savedAt).toLocaleString();
+  const verdict = memory.verdict ? ` · Judge verdict: ${memory.verdict}` : "";
+  return `Last project saved ${when} · ${memory.documents.length} document(s) · ${memory.conversation.length} chat message(s)${verdict}. Restored automatically on load.`;
+}
+function saveProjectMemory(idea){
+  try {
+    const memory = buildProjectMemory({ idea: idea || els.ideaInput.value, conversation, documents });
+    if (!memory.idea && !memory.documents.length) return;
+    localStorage.setItem(PROJECT_MEMORY_KEY, JSON.stringify(memory));
+    els.projectMemoryStatus.textContent = projectMemoryStatusText(memory);
+  } catch(e) {
+    els.projectMemoryStatus.textContent = "Project memory could not be saved in this browser (storage full or blocked). Your documents above are unaffected — download the pack to keep them.";
+  }
+}
+function restoreProjectMemory(){
+  let memory = null;
+  try { memory = validateProjectMemory(JSON.parse(localStorage.getItem(PROJECT_MEMORY_KEY) || "null")); }
+  catch(e) { memory = null; }
+  if (!memory) {
+    els.projectMemoryStatus.textContent = projectMemoryStatusText(null);
+    return false;
+  }
+  els.ideaInput.value = memory.idea;
+  conversation = memory.conversation.slice();
+  els.chatLog.innerHTML = "";
+  conversation.forEach(m => renderChatMessage(m.who, m.text, m.who === "You"));
+  documents = memory.documents.slice();
+  els.docWindow.innerHTML = "";
+  documents.forEach(d => {
+    const agent = agents.find(a => a.name === d.agent);
+    const wrap = document.createElement("div");
+    wrap.className = "doc";
+    wrap.innerHTML = `<h4>${esc((agent && agent.avatar) || "🤖")} ${esc(d.agent)} — ${esc(d.title)}</h4><pre></pre>`;
+    wrap.querySelector("pre").textContent = d.text;
+    els.docWindow.appendChild(wrap);
+  });
+  els.projectMemoryStatus.textContent = projectMemoryStatusText(memory);
+  feed(`<b>Project memory restored</b> — last project from ${esc(new Date(memory.savedAt).toLocaleString())}, ${memory.documents.length} document(s)${memory.verdict ? `, Judge verdict <b>${esc(memory.verdict)}</b>` : ""}. Saved only in this browser; no API key is stored in project memory.`);
+  return true;
+}
+
 /* ---------- production flow: Boss -> Vision -> Lens -> Cut -> Memory -> customs -> Judge ---------- */
 function sequence(){
   const byId = (id) => agents.find(a => a.id === id);
@@ -577,15 +679,17 @@ async function runProduction(){
         setAgentState(agent, pass ? "done" : "failed", pass ? "VERDICT: PASS ✓" : "VERDICT: FAIL — fixes required");
         chat("Judge", pass ? "Gate passed. Read the QC document for any required fixes before generating." : "Gate failed. Fix the named defects and run again — nobody generates past a FAIL.");
       }
+      saveProjectMemory(idea);
       await sleep(450);
     }
-    chat("Boss", "Production pack complete — plan, shot list, camera spec, edit plan, continuity locks and QC gate. Copy the documents, download the conversation + documents pack below the studio window, or export your studio setup (no API key) from the left panel. Still to come: agent memory across sessions, rewards, live preview, voice mode and MCP.");
+    chat("Boss", "Production pack complete — plan, shot list, camera spec, edit plan, continuity locks and QC gate. Copy the documents, download the conversation + documents pack below the studio window, or export your studio setup (no API key) from the left panel. This project is saved in project memory in this browser only (no API key), so it is restored next visit. Still to come: rewards, live preview, voice mode and MCP.");
   } catch(err){
     const msg = err.name === "AbortError" ? "Stopped by you." : err.message;
     feed(`<b>Stopped:</b> ${esc(msg)}`);
     chat("Boss", "Production stopped: " + msg);
     agents.forEach(a => { const c = $("agent-" + a.id); if (c && c.classList.contains("working")) setAgentState(a, "failed", "Stopped"); });
   } finally {
+    if (documents.length) saveProjectMemory(idea);
     running = false;
     els.runBtn.disabled = false; els.stopBtn.disabled = true;
     renderCosts();
@@ -620,6 +724,11 @@ els.clearKeyBtn.addEventListener("click", () => {
   els.apiKeyInput.value = "";
   saveSettings();
   feed("<b>Saved key cleared</b> from this browser. Demo mode active.");
+});
+els.clearProjectMemoryBtn.addEventListener("click", () => {
+  localStorage.removeItem(PROJECT_MEMORY_KEY);
+  els.projectMemoryStatus.textContent = projectMemoryStatusText(null);
+  feed("<b>Project memory cleared</b> from this browser. The documents on screen stay until you run a new production" + (running ? ", and the running production will save again when its next document finishes." : "."));
 });
 els.runBtn.addEventListener("click", runProduction);
 els.stopBtn.addEventListener("click", () => { running = false; if (abortController) abortController.abort(); });
@@ -709,5 +818,6 @@ if (els.providerSelect.value === "custom") { els.endpointInput.hidden = false; e
 renderCrew();
 renderCosts();
 updateModeBadge();
-chat("Boss", "Welcome to the studio. Give me a film idea: I greenlight it, Vision locks the shot list, Lens specs camera and light, Cut plans the edit, Memory locks continuity, and Judge gates the pack. No API key? Demo mode runs the full crew free.");
+const restoredProject = restoreProjectMemory();
+if (!restoredProject) chat("Boss", "Welcome to the studio. Give me a film idea: I greenlight it, Vision locks the shot list, Lens specs camera and light, Cut plans the edit, Memory locks continuity, and Judge gates the pack. No API key? Demo mode runs the full crew free.");
 feed("<b>Crew ready:</b> Boss → Vision → Lens → Cut → Memory → Judge. Add unlimited custom agents from the left panel — they work after Memory, before Judge.");

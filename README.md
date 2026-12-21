@@ -57,6 +57,10 @@ document window line by line where the provider supports streaming.
 - It is sent **only to the provider you selected**, directly from your
   browser. There is no Studio Chat server to receive it.
 - Use **Clear saved key** to remove it from the browser at any time.
+- **Project memory never contains your key.** It holds only the last
+  project's idea, chat and documents, in this browser; secret-looking
+  fields are stripped by construction before anything is stored or
+  restored.
 - **Setup export never contains your key.** Exported JSON holds only
   provider, model, custom endpoint (credentials/query stripped),
   thinking levels and custom agents. Importing a setup never overwrites
@@ -90,6 +94,14 @@ document window line by line where the provider supports streaming.
   validation (schema/version checked, custom agents capped and cleaned,
   secret-looking fields stripped). The API key is never exported and
   never touched by import.
+- **Project memory across sessions** — your last project (film idea,
+  chat, documents, and Judge's verdict when present) is saved
+  automatically as each document finishes, in this browser only under a
+  separate storage key from your settings, and restored on your next
+  visit: idea, chat log and documents come back in place. Sizes are
+  capped, restored text is escaped (never injected as HTML), and the
+  **Clear project memory** button removes it. **Your API key is never
+  stored in project memory.**
 - **Copy documents / download the conversation + documents pack** as
   Markdown.
 - **English only, universal** — any film, genre, model, user.
@@ -112,9 +124,10 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
 ## Roadmap
 
 - **Phase 2 (done):** full crew — Lens, Cut and Memory joined Boss,
-  Vision and Judge.
-- **Next:** agent memory across sessions, reward system (Judge awards
-  stars), live preview storyboard, voice mode.
+  Vision and Judge; setup export/import; project memory across
+  sessions (browser-local, no API key).
+- **Next:** reward system (Judge awards stars), live preview
+  storyboard, voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.
 - **Our own MCP server:** a filmmaking MCP exposing the

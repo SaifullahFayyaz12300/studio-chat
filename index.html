@@ -70,6 +70,15 @@
       <input id="importSetupInput" type="file" accept="application/json,.json">
       <p class="hint" id="importSetupStatus">Import replaces your custom agents and thinking levels with the file's setup. Your saved API key stays untouched.</p>
     </details>
+
+    <details class="settings">
+      <summary>🧠 Project memory (this browser only)</summary>
+      <p class="hint">Your last project — film idea, chat and documents — is saved automatically as each document finishes, in this browser only (separate from your settings), and restored next visit. <strong>Your API key is never stored in project memory.</strong> Clearing it does not clear the documents on screen or your saved key.</p>
+      <p class="hint" id="projectMemoryStatus">No project memory saved in this browser yet.</p>
+      <div class="row">
+        <button id="clearProjectMemoryBtn">Clear project memory</button>
+      </div>
+    </details>
   </section>
 
   <!-- RIGHT: live studio window -->
@@ -96,7 +105,7 @@
 </main>
 
 <footer>
-  <p>Studio Chat Phase 2 · English only · Universal · Keys stay in your browser · Documents, not theatre: every agent produces a document the next one gates.</p>
+  <p>Studio Chat Phase 2 · English only · Universal · Keys and project memory stay in your browser · Documents, not theatre: every agent produces a document the next one gates.</p>
 </footer>
 <script src="app.js"></script>
 </body>
