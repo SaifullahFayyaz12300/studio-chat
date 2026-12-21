@@ -2,14 +2,21 @@
 
 Live repo: https://github.com/SaifullahFayyaz12300/studio-chat
 
+Live demo (GitHub Pages, no key needed):
+https://saifullahfayyaz12300.github.io/studio-chat/
+
 A chat website where you bring your own API key and a crew of named AI
 agents makes your film plan together — live, in front of you.
 
-**Phase 1 (this version):** Boss (Producer), Vision (Director) and
-Judge (QC). Give the studio a film idea: Boss writes the production
-plan and greenlights it, Vision locks the shot list, Judge stamps
-PASS or FAIL with specific defects. Every agent produces a document
-the next one gates — documents, not theatre.
+**Phase 2 (this version): the full crew.** Boss (Producer), Vision
+(Director), Lens (Camera / DP), Cut (Editor), Memory (Continuity) and
+Judge (QC). Give the studio a film idea and the crew works in order:
+Boss writes the production plan and greenlights it, Vision locks the
+shot list, Lens writes the camera + lighting spec for every locked
+shot, Cut plans the edit (pacing, captions, sound, exports), Memory
+locks continuity (identity, light, motion), and Judge stamps PASS or
+FAIL with specific defects. Every agent produces a document the next
+one gates — documents, not theatre.
 
 No API key? **Demo mode** runs the full crew with simulated responses,
 zero network requests, so you can see the live animation and flow
@@ -50,39 +57,64 @@ document window line by line where the provider supports streaming.
 - It is sent **only to the provider you selected**, directly from your
   browser. There is no Studio Chat server to receive it.
 - Use **Clear saved key** to remove it from the browser at any time.
+- **Setup export never contains your key.** Exported JSON holds only
+  provider, model, custom endpoint (credentials/query stripped),
+  thinking levels and custom agents. Importing a setup never overwrites
+  or clears the key saved in your browser, and secret-looking fields in
+  an imported file are stripped and ignored.
 - Never paste your key into chat, screenshots, or issues. Anyone with
   the key can spend your API credit.
 - Cost shown in the app is a **rough estimate** from token counts, not
   your provider's bill. Check your provider dashboard for real usage.
 
-## Features in Phase 1
+## Features in Phase 2
 
 - **Live studio window** — agents at their desks with live animation:
   thinking, typing, document handoffs, Judge's PASS/FAIL stamp.
-- **Live document window** — plan, shot list and QC gate appear line
-  by line as each agent writes.
+- **Full builtin crew** — Boss → Vision → Lens → Cut → Memory →
+  Judge, each with fixed rules and one gated document (production
+  plan, shot list, camera + lighting spec, edit plan, continuity lock
+  sheet, QC gate).
+- **Live document window** — every document appears line by line as
+  each agent writes it.
 - **Activity feed** — who is doing what, in plain words.
 - **Thinking level per agent** — Low / Medium / High, set per agent
   according to the API you bring.
 - **Cost meter** — estimated tokens and cost per agent, live.
 - **Infinite agents** — add unlimited custom agents (name, job, rules,
-  thinking level). They join the sequence before Judge, so everything
-  still gets gated. No hard limit; more agents simply cost more API
+  thinking level). They join the sequence after Memory and before
+  Judge, so everything still gets gated. No hard limit; more agents simply cost more API
   usage, shown on the meter.
-- **Copy / download** the full production pack as Markdown.
+- **Share / backup studio setup** — export provider, model, endpoint,
+  thinking levels and custom agents as JSON, and import it back with
+  validation (schema/version checked, custom agents capped and cleaned,
+  secret-looking fields stripped). The API key is never exported and
+  never touched by import.
+- **Copy documents / download the conversation + documents pack** as
+  Markdown.
 - **English only, universal** — any film, genre, model, user.
 
-## The crew (full studio)
+## The crew
 
-Boss (Producer) · Vision (Director) · Lens (Camera) · Cut (Editor) ·
-Memory (Continuity) · Judge (QC). Phase 1 ships Boss, Vision and
-Judge; the rest join in later phases, and custom agents already work.
+| Agent | Job | Document they gate |
+|---|---|---|
+| Boss | Producer — budget, schedule, greenlight | Production Plan |
+| Vision | Director — story, hook, shot list lock | Shot List |
+| Lens | Camera / DP — angles, movement, lighting | Camera + Lighting Spec |
+| Cut | Editor — pacing, captions, sound, exports | Edit Plan |
+| Memory | Continuity — identity, light, motion locks | Continuity Lock Sheet |
+| Judge | QC — pass/fail gate, no rubber stamps | QC Gate |
+
+Production order: Boss → Vision → Lens → Cut → Memory → your custom
+agents → Judge. Nobody adds or drops locked shots after Vision; Lens
+specs them, Cut times them, Memory locks them, Judge gates the pack.
 
 ## Roadmap
 
-- **Phase 2:** full crew (Lens, Cut, Memory), agent memory across
-  sessions, reward system (Judge awards stars), live preview
-  storyboard, export pack, share studio crew setups, voice mode.
+- **Phase 2 (done):** full crew — Lens, Cut and Memory joined Boss,
+  Vision and Judge.
+- **Next:** agent memory across sessions, reward system (Judge awards
+  stars), live preview storyboard, voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.
 - **Our own MCP server:** a filmmaking MCP exposing the

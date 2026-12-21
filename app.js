@@ -1,5 +1,5 @@
 "use strict";
-/* Studio Chat Phase 1 — bring your own API key, watch the crew work live.
+/* Studio Chat Phase 2 — bring your own API key, watch the crew work live.
    Security: the key lives ONLY in this browser's localStorage and is sent
    ONLY to the provider the user picks. No Studio Chat server exists.
    Demo mode makes ZERO network requests. */
@@ -28,23 +28,156 @@ let agents = [
   { id: "vision", name: "Vision", job: "Director — story, hook, shot list lock", avatar: "🎬", thinking: "high", builtin: true,
     rules: "You are Vision, the Director. You own what the film is, the hook, the beats and which shots exist. Never approve your own budget. Every shot has a job, a beat and a place in the sequence. No shot longer than 5 seconds. Hook in the first 3 seconds. Lock the list; changes mean a new version.",
     task: "Using Boss's production plan, write the SHOT LIST document: numbered shots, each with duration (max 5s), what happens, camera angle/movement, lighting mood, sound/caption note, and the shot's job in the story. End with the locked total runtime and shot count." },
+  { id: "lens",   name: "Lens",   job: "Camera / DP — angles, movement, lighting spec", avatar: "📷", thinking: "high", builtin: true,
+    rules: "You are Lens, the Camera Director / DP. You own how every locked shot is photographed: framing, angle, movement, lens feel, focus and lighting. Never add, drop or reorder shots, never rewrite story or budget. One clear camera move per shot — no in-shot orbits or multi-transition prompts. Flag any angle likely to corrupt detail (readable text, hands, faces, reflections) and give a safer framing that keeps the shot's job. Specify light direction, colour and intensity so it can be repeated exactly.",
+    task: "Using Boss's plan and Vision's LOCKED shot list, write the CAMERA + LIGHTING SPEC document: one entry per locked shot, in order, with framing/shot size, camera angle and height, the single movement (or locked-off), lens feel, focus/depth, subject position in frame (including caption-safe space), lighting direction, colour and mood, and any corruption risk with its safer alternative. End with the global camera + light locks every shot must obey. Do not add or drop shots." },
+  { id: "cut",    name: "Cut",    job: "Editor — pacing, captions, sound, exports", avatar: "✂️", thinking: "medium", builtin: true,
+    rules: "You are Cut, the Editor. You own pacing, cut points, captions, sound and export settings. Never reshoot, reframe or reorder the locked story beats; if a shot cannot be cut cleanly, name the defect for Judge instead of hiding it. Motion state must carry across every cut. Captions are added in the edit, never generated inside a clip, and must sit in caption-safe space. Every export gets exact dimensions, frame rate and loudness — no vague 'high quality'.",
+    task: "Using the plan, locked shot list and Lens's camera spec, write the EDIT PLAN document: timeline with each shot's in/out time and cut type (hard cut, fade or crossfade, and why), pacing notes, caption text and timing per shot (punchline word biggest), music/sound design and audio crossfades at joins, loudness target, and exact export settings for the platform plus a clean master. End with the final runtime and the pre-export checklist." },
+  { id: "memory", name: "Memory", job: "Continuity — identity, light, motion locks", avatar: "🧠", thinking: "high", builtin: true,
+    rules: "You are Memory, Continuity. You own the locks that make separate clips read as one film: identity (face, hair, wardrobe, props, set), light (direction, colour, time of day), geography, screen direction and motion state across cuts. Never change story, camera or edit decisions — record them as locks and flag contradictions between documents. Anything that must stay identical gets an exact, checkable description, not 'same as before'. Name every continuity risk with the shot numbers it touches.",
+    task: "Using all prior documents, write the CONTINUITY LOCK SHEET document: identity locks (subject, wardrobe, key props, set/location), light locks (direction, colour, time), geography and screen-direction locks, motion-state handoffs between consecutive shots, caption/text locks (what text exists only in the edit), a per-shot continuity check, and a risks list naming the shots each risk touches and how it is prevented. End with the locks Judge must verify before generation." },
   { id: "judge",  name: "Judge",  job: "QC — pass/fail gate, no rubber stamps", avatar: "⚖️", thinking: "high", builtin: true,
-    rules: "You are Judge, Continuity + QC. You gate the result and never approve your own fixes. Check documents line by line against the plan: budget respected, every shot has a job, no shot over 5 seconds, hook present, continuity risks named, no vague shots. Nobody can overrule your FAIL — only fix the defect.",
-    task: "Write the QC GATE document: checklist with PASS/FAIL per item and the specific defect for every FAIL, then a final verdict line exactly 'VERDICT: PASS' or 'VERDICT: FAIL' with the top fixes required. Be strict and specific." }
+    rules: "You are Judge, Continuity + QC. You gate the result and never approve your own fixes. Check documents line by line against the plan: budget respected, every shot has a job, no shot over 5 seconds, hook present, Lens specified every locked shot without adding or dropping any, Cut gave exact timings/captions/exports, Memory locked identity, light and motion with risks named, no vague shots. Nobody can overrule your FAIL — only fix the defect.",
+    task: "Using every prior document (plan, shot list, camera spec, edit plan, continuity locks, plus any custom agents), write the QC GATE document: checklist with PASS/FAIL per item and the specific defect for every FAIL, then a final verdict line exactly 'VERDICT: PASS' or 'VERDICT: FAIL' with the top fixes required. Be strict and specific." }
 ];
 
 const $ = (id) => document.getElementById(id);
 const els = {};
-["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","newAgentName","newAgentJob","newAgentRules","newAgentThinking","addAgentBtn"]
+["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","newAgentName","newAgentJob","newAgentRules","newAgentThinking","addAgentBtn","exportSetupBtn","importSetupInput","importSetupStatus"]
   .forEach(id => els[id] = $(id));
 
 let running = false, abortController = null;
 let documents = []; // {agent, title, text}
+let conversation = []; // {who, text} — for the Markdown pack export
 let costs = {};     // agentId -> {tokens, cost}
 
 function esc(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function sleep(ms){ return new Promise(r => setTimeout(r, ms)); }
 function estimateTokens(text){ return Math.max(1, Math.ceil(String(text).length / 4)); }
+
+/* EXPORT-IMPORT PURE START — no DOM, no network; unit-testable by extraction.
+   A studio setup is shareable configuration ONLY: provider, model, endpoint,
+   thinking levels and custom agents. API keys are never read, accepted or
+   written here: buildStudioSetupExport ignores any key-like input, and
+   validateStudioSetupImport strips secret-looking fields instead of
+   applying them. */
+const SETUP_SCHEMA = "studio-chat-setup";
+const SETUP_VERSION = 1;
+const SECRET_FIELD = /^(api[-_]?key|key|secret|token|access[-_]?token|refresh[-_]?token|password|authorization|auth|credentials?)$/i;
+function findSecretFields(value, path, found){
+  path = path || ""; found = found || [];
+  if (Array.isArray(value)) value.forEach((v, i) => findSecretFields(v, `${path}[${i}]`, found));
+  else if (value && typeof value === "object") Object.entries(value).forEach(([k, v]) => {
+    const p = path ? `${path}.${k}` : k;
+    if (SECRET_FIELD.test(k)) found.push(p); else findSecretFields(v, p, found);
+  });
+  return found;
+}
+function cleanString(value, max){
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+function sanitizeEndpoint(value){
+  const raw = cleanString(value, 500);
+  if (!raw) return "";
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    url.username = ""; url.password = ""; url.search = ""; url.hash = "";
+    return url.href.replace(/\/$/, "");
+  } catch(e) { return ""; }
+}
+function cleanCustomAgent(raw, index, usedIds){
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const name = cleanString(raw.name, 80), job = cleanString(raw.job, 200);
+  if (!name || !job) return null;
+  let id = cleanString(raw.id, 80).toLowerCase().replace(/[^a-z0-9_-]/g, "-").replace(/^-+|-+$/g, "");
+  if (!id || usedIds.has(id)) id = `custom-import-${index + 1}`;
+  while (usedIds.has(id)) id += "-x";
+  usedIds.add(id);
+  return {
+    id, name, job,
+    rules: cleanString(raw.rules, 4000),
+    avatar: cleanString(raw.avatar, 16) || "🤖",
+    thinking: THINKING[raw.thinking] ? raw.thinking : "medium"
+  };
+}
+function buildStudioSetupExport(input){
+  const src = input && typeof input === "object" ? input : {};
+  const allAgents = Array.isArray(src.agents) ? src.agents : [];
+  const usedIds = new Set();
+  return {
+    schema: SETUP_SCHEMA,
+    version: SETUP_VERSION,
+    exportedAt: cleanString(src.exportedAt, 40) || new Date().toISOString(),
+    settings: {
+      provider: PROVIDERS[src.provider] ? src.provider : "openai",
+      model: cleanString(src.model, 200),
+      endpoint: sanitizeEndpoint(src.endpoint)
+    },
+    thinking: Object.fromEntries(allAgents
+      .filter(a => a && typeof a.id === "string" && THINKING[a.thinking])
+      .map(a => [cleanString(a.id, 80), a.thinking])),
+    customAgents: allAgents.filter(a => a && !a.builtin)
+      .map((a, i) => cleanCustomAgent(a, i, usedIds)).filter(Boolean)
+    /* Deliberately no key field: src.key / src.apiKey are never copied. */
+  };
+}
+function validateStudioSetupImport(data){
+  const errors = [], warnings = [];
+  if (!data || typeof data !== "object" || Array.isArray(data))
+    return { ok: false, errors: ["File is not a studio setup object."], warnings, strippedSecretFields: [], setup: null };
+  const strippedSecretFields = findSecretFields(data);
+  if (data.schema !== SETUP_SCHEMA) errors.push(`Expected schema "${SETUP_SCHEMA}".`);
+  if (data.version !== SETUP_VERSION) errors.push(`Unsupported setup version: ${String(data.version)}.`);
+  const rawSettings = data.settings && typeof data.settings === "object" ? data.settings : {};
+  if (!PROVIDERS[rawSettings.provider]) errors.push(`Unknown provider: ${String(rawSettings.provider)}.`);
+  const endpoint = sanitizeEndpoint(rawSettings.endpoint);
+  if (cleanString(rawSettings.endpoint, 500) && !endpoint)
+    warnings.push("Custom endpoint was not a valid http(s) URL and was dropped.");
+  const thinking = {};
+  if (data.thinking && typeof data.thinking === "object" && !Array.isArray(data.thinking)) {
+    Object.entries(data.thinking).forEach(([id, level]) => {
+      if (THINKING[level]) thinking[cleanString(id, 80)] = level;
+      else warnings.push(`Ignored invalid thinking level for "${cleanString(id, 80)}".`);
+    });
+  } else if (data.thinking !== undefined) warnings.push("Ignored malformed thinking levels.");
+  let customAgents = [];
+  if (data.customAgents !== undefined && !Array.isArray(data.customAgents)) {
+    errors.push("customAgents must be a list.");
+  } else if (Array.isArray(data.customAgents)) {
+    if (data.customAgents.length > 100) errors.push("Too many custom agents (max 100 per import).");
+    const usedIds = new Set();
+    data.customAgents.slice(0, 100).forEach((raw, i) => {
+      const cleaned = cleanCustomAgent(raw, i, usedIds);
+      if (cleaned) customAgents.push(cleaned);
+      else errors.push(`Custom agent ${i + 1} needs at least a name and a job.`);
+    });
+  }
+  const setup = {
+    provider: PROVIDERS[rawSettings.provider] ? rawSettings.provider : "openai",
+    model: cleanString(rawSettings.model, 200),
+    endpoint, thinking, customAgents
+  };
+  return { ok: errors.length === 0, errors, warnings, strippedSecretFields, setup };
+}
+function buildMarkdownPack(input){
+  const src = input && typeof input === "object" ? input : {};
+  const conversation = Array.isArray(src.conversation) ? src.conversation : [];
+  const docs = Array.isArray(src.documents) ? src.documents : [];
+  const lines = ["# Studio Chat — Conversation + Production Pack", ""];
+  if (src.exportedAt) lines.push(`Exported: ${cleanString(src.exportedAt, 40)}`, "");
+  lines.push("## Conversation", "");
+  if (conversation.length) conversation.forEach(m =>
+    lines.push(`**${cleanString(m && m.who, 80) || "Studio"}:** ${String((m && m.text) || "")}`, ""));
+  else lines.push("_No conversation yet._", "");
+  lines.push("## Documents", "");
+  if (docs.length) docs.forEach(d =>
+    lines.push(`### ${String((d && d.agent) || "Agent")} — ${String((d && d.title) || "Document")}`, "", String((d && d.text) || "").trim(), ""));
+  else lines.push("_No documents yet — run a production first._", "");
+  return lines.join("\n");
+}
+/* EXPORT-IMPORT PURE END */
 
 /* ---------- settings persistence (browser only) ---------- */
 function loadSettings(){
@@ -134,6 +267,7 @@ function showStamp(agent, pass){
 
 /* ---------- chat, feed, documents, cost ---------- */
 function chat(who, text, isUser){
+  conversation.push({ who, text });
   const div = document.createElement("div");
   div.className = "msg" + (isUser ? " user" : "");
   div.innerHTML = `<span class="who">${esc(who)}</span>${esc(text)}`;
@@ -206,7 +340,41 @@ function demoDocument(agent, idea, prior){
     "Shot 7 (5s) Climax medium: the decisive action, single angle, no in-shot orbit.",
     "Shot 8 (4s) Quiet beat: subject still, environment moves. Breath before ending.",
     "Shot 9 (5s) PAYOFF wide: final image rhymes with Shot 1. End card text added in edit, never generated.",
-    "TOTAL: 9 shots, 39 seconds. Locked. Judge, gate it."
+    "TOTAL: 9 shots, 39 seconds. Locked. Lens, spec every shot; Cut and Memory follow."
+  ].join("\n");
+  if (agent.id === "lens") return [
+    "CAMERA + LIGHTING SPEC (Demo)",
+    "Global locks: 9:16 vertical, subject in upper two-thirds (lower third caption-safe), warm practical key from camera-left in every shot, one camera move maximum per shot, no readable text in frame.",
+    "Shot 1 (3s) HOOK: extreme close-up, eye-level, locked-off. 85mm feel, shallow focus on the eyes. Warm key camera-left, background falls dark. Risk: face detail — keep it short, no push-in.",
+    "Shot 2 (5s) Wide establishing: high wide, slow push-in only. 24mm feel, deep focus. Same warm key direction as Shot 1 so geography and light agree.",
+    "Shot 3 (4s) Medium tracking: side tracking left-to-right at subject speed, locked height. 35mm feel. Motion enters already moving — matches Shot 2 exit state.",
+    "Shot 4 (4s) Detail insert: close-up, locked-off, prop pre-placed (no gripping or pick-up). 50mm feel. Risk: hands/text corruption — plain surfaces only, safer framing if detail smears.",
+    "Shot 5 (5s) Reaction close-up: locked-off, eye-level, 85mm feel, shallow depth. Key stays camera-left; caption space kept clear below chin line.",
+    "Shot 6 (4s) Wide reversal: mirror geography of Shot 2, locked-off. Light direction identical to Shot 2 — do not flip the key.",
+    "Shot 7 (5s) Climax medium: single angle, locked-off, 35mm feel. No in-shot orbit; the action moves, the camera does not.",
+    "Shot 8 (4s) Quiet beat: wide, locked-off, subject still, environment moves. Same warm key, slightly dimmer for the breath.",
+    "Shot 9 (5s) PAYOFF wide: framing rhymes with Shot 1, locked-off. End-card text added in edit only, never generated.",
+    "All 9 locked shots specified, none added or dropped. Cut, build the timeline."
+  ].join("\n");
+  if (agent.id === "cut") return [
+    "EDIT PLAN (Demo)",
+    "Timeline (39s total): Shot 1 0:00-0:03, Shot 2 0:03-0:08, Shot 3 0:08-0:12, Shot 4 0:12-0:16, Shot 5 0:16-0:21, Shot 6 0:21-0:25, Shot 7 0:25-0:30, Shot 8 0:30-0:34, Shot 9 0:34-0:39.",
+    "Cut points: hard cuts throughout the continuous action; short fade only into Shot 8 (time breath) and out of Shot 9. Motion state carries across the Shot 2 → 3 cut — no restart from rest.",
+    "Pacing: hook lands by 0:03, no shot over 5s, quiet beat at 0:30 before the payoff so the ending breathes.",
+    "Captions: big bold word captions in the lower third, timed to the voice, punchline word biggest; hook line on Shot 1, turn on Shot 5, payoff line on Shot 9. Captions burned in during edit, never generated in-clip.",
+    "Sound: natural sound rises under Shot 3, music shifts at Shot 6, audio crossfades (0.3s) at every join so nothing sounds cut; loudness normalised to -14 LUFS for social platforms.",
+    "Exports: master 1080x1920 (9:16), 30fps, H.264 high bitrate with captions burned in; plus a clean master without captions for re-versioning; thumbnail frame pulled from Shot 1.",
+    "Pre-export check: caption-safe lower third clear in every shot, no generated text visible, first frame reads as the hook. Memory, lock continuity."
+  ].join("\n");
+  if (agent.id === "memory") return [
+    "CONTINUITY LOCK SHEET (Demo)",
+    "Identity locks: same subject, face, hair and wardrobe in all 9 shots; key prop in Shot 4 identical in colour and position to its Shot 9 appearance; one location, no set changes.",
+    "Light locks: warm practical key from camera-left in every shot, same colour temperature; Shots 2 and 6 share light direction exactly; Shot 8 may dim slightly, direction unchanged.",
+    "Geography locks: subject travels left-to-right (Shot 3); Shot 6 reversal keeps screen direction readable; Shot 9 framing rhymes with Shot 1.",
+    "Motion locks: Shot 2 exit motion continues into Shot 3 entry (already moving); Shot 7 action completes inside the shot; Shot 8 subject still, environment moves.",
+    "Text locks: zero readable text inside generated clips; all words (captions, end card) added in the edit per Cut's plan.",
+    "Risks: Shot 4 prop handling corrupts easily — prop pre-placed, planned spare required; face detail in Shots 1/5 — keep locked-off and short; light flip risk in Shot 6 — check against Shot 2 before approving.",
+    "Judge must verify: identity, light direction, motion handoffs and text locks above, shot by shot, before generation."
   ].join("\n");
   if (agent.id === "judge") return [
     "QC GATE (Demo)",
@@ -214,7 +382,9 @@ function demoDocument(agent, idea, prior){
     "[PASS] Hook in first 3 seconds (Shot 1).",
     "[PASS] No shot longer than 5 seconds.",
     "[PASS] Every shot has a job and a beat; motion state carries Shot 2 → 3.",
-    "[PASS] Continuity risks named: light direction locked Shots 2/6, no generated text.",
+    "[PASS] Lens specified all 9 locked shots, one move each, caption-safe framing, light direction locked Shots 2/6.",
+    "[PASS] Cut timeline totals 39s, captions timed to voice, exports exact (1080x1920, 30fps, -14 LUFS).",
+    "[PASS] Memory locked identity, light, geography and motion handoffs; risks named with shot numbers.",
     "[FAIL] Shot 4 prop handling is a known corruption risk — add a planned spare or pre-place the prop.",
     "VERDICT: PASS with one required fix — Shot 4 spare planned before generation. Nobody generates until that line is added."
   ].join("\n");
@@ -358,13 +528,11 @@ async function runLiveAgent(agent, idea, prior, doc){
   return streamOpenAICompatible(agent, idea, prior, doc);
 }
 
-/* ---------- production flow: Boss -> Vision -> customs -> Judge ---------- */
+/* ---------- production flow: Boss -> Vision -> Lens -> Cut -> Memory -> customs -> Judge ---------- */
 function sequence(){
-  const boss = agents.find(a => a.id === "boss");
-  const vision = agents.find(a => a.id === "vision");
-  const judge = agents.find(a => a.id === "judge");
+  const byId = (id) => agents.find(a => a.id === id);
   const customs = agents.filter(a => !a.builtin);
-  return [boss, vision, ...customs, judge].filter(Boolean);
+  return [byId("boss"), byId("vision"), byId("lens"), byId("cut"), byId("memory"), ...customs, byId("judge")].filter(Boolean);
 }
 async function runProduction(){
   const idea = els.ideaInput.value.trim();
@@ -391,7 +559,8 @@ async function runProduction(){
       await sleep(isDemo() ? 700 : 250);
       setAgentState(agent, "working", "Writing document");
       feed(`<b>${esc(agent.name)}</b> is writing — watch the document window.`);
-      const title = agent.id === "boss" ? "Production Plan" : agent.id === "vision" ? "Shot List" : agent.id === "judge" ? "QC Gate" : agent.job;
+      const TITLES = { boss: "Production Plan", vision: "Shot List", lens: "Camera + Lighting Spec", cut: "Edit Plan", memory: "Continuity Lock Sheet", judge: "QC Gate" };
+      const title = TITLES[agent.id] || agent.job;
       const doc = openDocument(agent, title);
       const text = isDemo() ? await runDemoAgent(agent, idea, prior, doc) : await runLiveAgent(agent, idea, prior, doc);
       doc.close();
@@ -410,7 +579,7 @@ async function runProduction(){
       }
       await sleep(450);
     }
-    chat("Boss", "Production pack complete. Copy or download the documents below the studio window. Next phase adds the full crew, memory, rewards, preview, export pack, share studio, voice mode and MCP.");
+    chat("Boss", "Production pack complete — plan, shot list, camera spec, edit plan, continuity locks and QC gate. Copy the documents, download the conversation + documents pack below the studio window, or export your studio setup (no API key) from the left panel. Still to come: agent memory across sessions, rewards, live preview, voice mode and MCP.");
   } catch(err){
     const msg = err.name === "AbortError" ? "Stopped by you." : err.message;
     feed(`<b>Stopped:</b> ${esc(msg)}`);
@@ -431,7 +600,7 @@ function insertCustomAgent(data, announce){
     thinking: THINKING[data.thinking] ? data.thinking : "medium",
     builtin: false,
     rules: data.rules || `You are ${data.name}. Job: ${data.job}. Produce one clear document the next role can gate.`,
-    task: `Write your document for this film as ${data.name} (${data.job}). Use the prior documents, stay inside Boss's budget and Vision's locked shot list, name risks, and make it ready for Judge to gate.`
+    task: `Write your document for this film as ${data.name} (${data.job}). Use the prior documents, stay inside Boss's budget, Vision's locked shot list, Lens's camera spec, Cut's edit plan and Memory's continuity locks, name risks, and make it ready for Judge to gate.`
   };
   const judgeIdx = agents.findIndex(a => a.id === "judge");
   agents.splice(judgeIdx < 0 ? agents.length : judgeIdx, 0, agent);
@@ -467,14 +636,70 @@ els.copyDocsBtn.addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(text); feed("<b>Documents copied</b> to clipboard."); }
   catch(e) { chat("Boss", "Copy blocked by the browser — use Download instead."); }
 });
-els.downloadDocsBtn.addEventListener("click", () => {
-  if (!documents.length) { chat("Boss", "No documents yet — run a production first."); return; }
-  const md = "# Studio Chat — Production Pack\n\n" + documents.map(d => `## ${d.agent} — ${d.title}\n\n${d.text}`).join("\n\n") + "\n";
+function downloadText(filename, content, type){
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
-  a.download = "studio-chat-production-pack.md";
+  a.href = URL.createObjectURL(new Blob([content], { type }));
+  a.download = filename;
   a.click();
   URL.revokeObjectURL(a.href);
+}
+els.downloadDocsBtn.addEventListener("click", () => {
+  if (!documents.length && !conversation.length) { chat("Boss", "Nothing to download yet — run a production first."); return; }
+  const md = buildMarkdownPack({ conversation, documents, exportedAt: new Date().toISOString() });
+  downloadText("studio-chat-conversation-and-documents.md", md, "text/markdown");
+  feed("<b>Conversation + documents pack downloaded</b> (.md). No API key is ever included.");
+});
+els.exportSetupBtn.addEventListener("click", () => {
+  /* Only shareable settings are passed in — the API key is never read here. */
+  const setup = buildStudioSetupExport({
+    provider: els.providerSelect.value,
+    model: els.modelInput.value,
+    endpoint: els.endpointInput.value,
+    agents
+  });
+  if (findSecretFields(setup).length) { chat("Boss", "Export blocked: a secret-looking field slipped in. Nothing was downloaded."); return; }
+  downloadText("studio-chat-setup.json", JSON.stringify(setup, null, 2) + "\n", "application/json");
+  feed(`<b>Studio setup exported</b> (${setup.customAgents.length} custom agent(s), provider, model, thinking levels). <b>No API key included.</b>`);
+});
+els.importSetupInput.addEventListener("change", async () => {
+  const file = els.importSetupInput.files && els.importSetupInput.files[0];
+  els.importSetupInput.value = "";
+  if (!file) return;
+  if (running) { chat("Boss", "Stop the production before importing a setup."); return; }
+  if (file.size > 1024 * 1024) { chat("Boss", "Setup file is too large (max 1 MB). Nothing imported."); return; }
+  let result;
+  try {
+    result = validateStudioSetupImport(JSON.parse(await file.text()));
+  } catch(e) {
+    chat("Boss", "That file is not valid JSON. Nothing imported.");
+    return;
+  }
+  if (!result.ok) {
+    chat("Boss", "Setup not imported: " + result.errors.join(" "));
+    els.importSetupStatus.textContent = "Import failed: " + result.errors.join(" ");
+    return;
+  }
+  const s = result.setup;
+  agents = agents.filter(a => a.builtin);
+  s.customAgents.forEach(a => insertCustomAgent(a, false));
+  agents.forEach(a => { if (s.thinking[a.id]) a.thinking = s.thinking[a.id]; });
+  els.providerSelect.value = s.provider;
+  els.modelInput.value = s.model || PROVIDERS[s.provider].model;
+  els.endpointInput.value = s.endpoint;
+  els.providerHint.textContent = PROVIDERS[s.provider].hint;
+  const custom = s.provider === "custom";
+  els.endpointInput.hidden = !custom;
+  els.endpointLabel.hidden = !custom;
+  /* els.apiKeyInput is deliberately untouched: import never sets or clears a key. */
+  renderCrew(); renderCosts(); saveSettings();
+  const notes = [];
+  if (result.strippedSecretFields.length)
+    notes.push(`Stripped secret-looking field(s), never applied: ${result.strippedSecretFields.join(", ")}.`);
+  notes.push(...result.warnings);
+  els.importSetupStatus.textContent =
+    `Imported ${s.customAgents.length} custom agent(s) for ${PROVIDERS[s.provider].label}. Your saved API key was not changed.` +
+    (notes.length ? " " + notes.join(" ") : "");
+  feed(`<b>Studio setup imported</b> — ${s.customAgents.length} custom agent(s), ${esc(PROVIDERS[s.provider].label)}. Saved API key untouched.`);
 });
 
 loadSettings();
@@ -484,5 +709,5 @@ if (els.providerSelect.value === "custom") { els.endpointInput.hidden = false; e
 renderCrew();
 renderCosts();
 updateModeBadge();
-chat("Boss", "Welcome to the studio. Give me a film idea and I will greenlight it, Vision will lock the shot list, and Judge will gate it. No API key? Demo mode runs the full crew free.");
-feed("<b>Crew ready:</b> Boss → Vision → Judge. Add unlimited custom agents from the left panel.");
+chat("Boss", "Welcome to the studio. Give me a film idea: I greenlight it, Vision locks the shot list, Lens specs camera and light, Cut plans the edit, Memory locks continuity, and Judge gates the pack. No API key? Demo mode runs the full crew free.");
+feed("<b>Crew ready:</b> Boss → Vision → Lens → Cut → Memory → Judge. Add unlimited custom agents from the left panel — they work after Memory, before Judge.");

@@ -45,11 +45,11 @@
     <details class="settings">
       <summary>➕ Add agent (infinite crew, no limit)</summary>
       <label for="newAgentName">Name</label>
-      <input id="newAgentName" type="text" placeholder="Example: Lens">
+      <input id="newAgentName" type="text" placeholder="Example: Sound">
       <label for="newAgentJob">Job</label>
-      <input id="newAgentJob" type="text" placeholder="Example: Camera Director — angles, movement, light">
+      <input id="newAgentJob" type="text" placeholder="Example: Sound Designer — music, effects, mix">
       <label for="newAgentRules">Rules</label>
-      <textarea id="newAgentRules" rows="2" placeholder="Example: Never add or drop shots. Flag risky angles with a safe alternative."></textarea>
+      <textarea id="newAgentRules" rows="2" placeholder="Example: Never overpower dialogue. Name exact levels and cue points."></textarea>
       <label for="newAgentThinking">Thinking level</label>
       <select id="newAgentThinking">
         <option value="low">Low — fast, cheap</option>
@@ -57,7 +57,18 @@
         <option value="high">High — deep thinking</option>
       </select>
       <button id="addAgentBtn" class="primary">Add to crew</button>
-      <p class="hint">Custom agents join the production sequence after Vision and before Judge, so Judge still gates everything. There is no limit on crew size — more agents simply cost more API usage, shown on the cost meter.</p>
+      <p class="hint">Custom agents join the production sequence after Memory and before Judge, so Judge still gates everything. There is no limit on crew size — more agents simply cost more API usage, shown on the cost meter.</p>
+    </details>
+
+    <details class="settings">
+      <summary>💾 Share / backup studio setup</summary>
+      <p class="hint">Export your provider, model, custom endpoint, thinking levels and custom agents as a JSON file you can share or restore on another browser. <strong>Your API key is never included</strong> — importing a setup never overwrites or clears the key saved in this browser, and any secret-looking fields in an imported file are stripped and ignored.</p>
+      <div class="row">
+        <button id="exportSetupBtn">Export setup (.json, no key)</button>
+      </div>
+      <label for="importSetupInput">Import setup (.json)</label>
+      <input id="importSetupInput" type="file" accept="application/json,.json">
+      <p class="hint" id="importSetupStatus">Import replaces your custom agents and thinking levels with the file's setup. Your saved API key stays untouched.</p>
     </details>
   </section>
 
@@ -76,16 +87,16 @@
     <div id="activityFeed" class="activity" aria-live="polite"></div>
 
     <h3>Live document window</h3>
-    <div id="docWindow" class="doc-window"><p class="hint">Documents appear here line by line as each agent writes them. Boss plans, Vision shot-lists, Judge stamps PASS or FAIL.</p></div>
+    <div id="docWindow" class="doc-window"><p class="hint">Documents appear here line by line as each agent writes them. Boss plans, Vision shot-lists, Lens specs camera and light, Cut plans the edit, Memory locks continuity, Judge stamps PASS or FAIL.</p></div>
     <div class="row">
       <button id="copyDocsBtn">Copy all documents</button>
-      <button id="downloadDocsBtn">Download production pack (.md)</button>
+      <button id="downloadDocsBtn">Download conversation + documents pack (.md)</button>
     </div>
   </section>
 </main>
 
 <footer>
-  <p>Studio Chat Phase 1 · English only · Universal · Keys stay in your browser · Documents, not theatre: every agent produces a document the next one gates.</p>
+  <p>Studio Chat Phase 2 · English only · Universal · Keys stay in your browser · Documents, not theatre: every agent produces a document the next one gates.</p>
 </footer>
 <script src="app.js"></script>
 </body>
