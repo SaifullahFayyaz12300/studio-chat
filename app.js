@@ -44,7 +44,7 @@ let agents = [
 
 const $ = (id) => document.getElementById(id);
 const els = {};
-["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
+["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistoryList","clearProductionHistoryBtn","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
   .forEach(id => els[id] = $(id));
 
 let running = false, abortController = null;
@@ -54,6 +54,9 @@ let usage = {};     // agentId -> {inputChars, outputChars} this session, since 
 let starLedger = []; // cleaned star entries, browser-local (see STARS_KEY below)
 let currentRunId = ""; // identifies this production so re-rating replaces, never double-counts
 let currentIdea = "";
+let productionHistory = []; // cleaned past productions, browser-local (see PRODUCTION_HISTORY_KEY)
+let currentRunMode = ""; // "demo" | "live" for the production on screen, captured at run start
+let currentRunProviderLabel = ""; // display label only, never a key
 let starsUnlocked = false; // true once Judge's document has landed
 let editingCustomAgentId = null; // custom agent loaded into the form, or null when adding
 
@@ -540,6 +543,131 @@ function validateProjectMemory(data){
 }
 /* EXPORT-IMPORT PURE END */
 
+/* HISTORY PURE START — no DOM, no network; unit-testable by extraction.
+   Production history: past productions (idea, date, mode, conversation,
+   documents/pack summary, custom agents, Judge verdict) kept newest-first
+   in this browser only, capped so storage stays bounded. Entries are built
+   by picking known fields only (via cleanProjectMemoryFields), so an API
+   key or any secret-looking field can never be stored, and history is
+   deliberately never part of the shareable studio setup export. Demo and
+   live productions are recorded the same way, locally — recording or
+   restoring history makes zero network requests. */
+const PRODUCTION_HISTORY_SCHEMA = "studio-chat-production-history";
+const PRODUCTION_HISTORY_VERSION = 1;
+const PRODUCTION_HISTORY_KEY = "studioChatProductionHistory";
+const PRODUCTION_HISTORY_CAP = 12;
+const PRODUCTION_HISTORY_CAPS = { documents: 16, documentText: 6000, messages: 30 };
+function cleanHistoryMode(value){
+  return value === "live" ? "live" : value === "demo" ? "demo" : "";
+}
+function cleanHistoryDate(value){
+  const raw = cleanString(value, 40);
+  return raw && !isNaN(Date.parse(raw)) ? new Date(raw).toISOString() : "";
+}
+function historyCap(value){
+  return Number.isInteger(value) && value > 0 ? value : PRODUCTION_HISTORY_CAP;
+}
+function buildHistoryEntry(input){
+  const src = input && typeof input === "object" ? input : {};
+  const fields = cleanProjectMemoryFields(src);
+  const mode = cleanHistoryMode(src.mode) || "demo";
+  const createdAt = cleanHistoryDate(src.createdAt) || cleanHistoryDate(src.date)
+    || cleanHistoryDate(src.savedAt) || new Date().toISOString();
+  return {
+    id: cleanString(src.id, 80) || cleanString(src.runId, 80) || ("production-" + createdAt),
+    createdAt,
+    updatedAt: cleanHistoryDate(src.updatedAt) || createdAt,
+    mode,
+    /* Provider label is display text only (e.g. "OpenAI API"); the key that
+       was used with it is never read or stored here. */
+    providerLabel: mode === "live" ? cleanString(src.providerLabel, 80) : "",
+    idea: fields.idea,
+    conversation: fields.conversation.slice(-PRODUCTION_HISTORY_CAPS.messages),
+    documents: fields.documents.slice(0, PRODUCTION_HISTORY_CAPS.documents)
+      .map(d => ({ ...d, text: d.text.slice(0, PRODUCTION_HISTORY_CAPS.documentText) })),
+    customAgents: fields.customAgents,
+    verdict: fields.verdict
+  };
+}
+function finalizeHistoryEntry(entry){
+  return entry && (entry.idea || entry.documents.length) ? entry : null;
+}
+/* Stored entries must carry a real date; anything else is dropped, and
+   secret-looking fields are stripped by construction in buildHistoryEntry. */
+function cleanHistoryEntry(raw){
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (!cleanHistoryDate(raw.createdAt) && !cleanHistoryDate(raw.date) && !cleanHistoryDate(raw.savedAt)) return null;
+  return finalizeHistoryEntry(buildHistoryEntry(raw));
+}
+function cleanHistoryList(data, cap){
+  if (data && !Array.isArray(data) && typeof data === "object"
+      && data.schema !== undefined && data.schema !== PRODUCTION_HISTORY_SCHEMA) return [];
+  if (data && !Array.isArray(data) && typeof data === "object"
+      && data.version !== undefined && data.version !== PRODUCTION_HISTORY_VERSION) return [];
+  const rawEntries = Array.isArray(data) ? data
+    : (data && Array.isArray(data.entries) ? data.entries : []);
+  const byId = new Map();
+  rawEntries.forEach(raw => {
+    const entry = cleanHistoryEntry(raw);
+    if (entry && !byId.has(entry.id)) byId.set(entry.id, entry);
+  });
+  return [...byId.values()]
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt))
+    .slice(0, historyCap(cap));
+}
+/* One entry per production: re-recording the same run (each document
+   landing, stars awarded) updates it in place at the front instead of
+   duplicating it, keeps its original date, and the oldest productions
+   fall off past the cap. */
+function upsertHistoryEntry(entries, rawEntry, cap){
+  const list = cleanHistoryList(entries, cap);
+  const entry = finalizeHistoryEntry(buildHistoryEntry(rawEntry));
+  if (!entry) return list;
+  const existing = list.find(e => e.id === entry.id);
+  if (existing){
+    entry.createdAt = existing.createdAt;
+    if (!cleanHistoryMode(rawEntry && rawEntry.mode)){
+      entry.mode = existing.mode;
+      entry.providerLabel = existing.providerLabel;
+    }
+  }
+  return [entry, ...list.filter(e => e.id !== entry.id)].slice(0, historyCap(cap));
+}
+function removeHistoryEntry(entries, id){
+  return cleanHistoryList(entries).filter(e => e.id !== cleanString(id, 80));
+}
+function summarizeHistoryEntry(rawEntry){
+  const entry = cleanHistoryEntry(rawEntry);
+  if (!entry) return { documentCount: 0, agents: [], titles: [], totalChars: 0,
+    starsAwarded: 0, ratedDocuments: 0, verdict: null, mode: "demo", providerLabel: "" };
+  const agents = [], titles = [];
+  let totalChars = 0, starsAwarded = 0, ratedDocuments = 0;
+  entry.documents.forEach(d => {
+    if (!agents.includes(d.agent)) agents.push(d.agent);
+    titles.push(d.title);
+    totalChars += d.text.length;
+    if (d.stars) { starsAwarded += d.stars; ratedDocuments += 1; }
+  });
+  return { documentCount: entry.documents.length, agents, titles, totalChars,
+    starsAwarded, ratedDocuments, verdict: entry.verdict,
+    mode: entry.mode, providerLabel: entry.providerLabel };
+}
+function historySummaryText(rawEntry){
+  const s = summarizeHistoryEntry(rawEntry);
+  const modeText = s.mode === "live"
+    ? "Live" + (s.providerLabel ? ` (${s.providerLabel})` : "") : "Demo";
+  const parts = [modeText,
+    `${s.documentCount} document(s)` + (s.agents.length ? ` (${s.agents.join(", ")})` : "")];
+  if (s.verdict) parts.push(`Judge: ${s.verdict}`);
+  if (s.ratedDocuments) parts.push(`${s.starsAwarded} star(s) awarded`);
+  return parts.join(" · ");
+}
+function buildProductionHistoryStore(entries){
+  return { schema: PRODUCTION_HISTORY_SCHEMA, version: PRODUCTION_HISTORY_VERSION,
+    entries: cleanHistoryList(entries) };
+}
+/* HISTORY PURE END */
+
 /* ---------- settings persistence (browser only) ---------- */
 function loadSettings(){
   try {
@@ -870,6 +998,7 @@ function awardStars(doc, rating){
   renderStars();
   updateStarRows();
   if (documents.length) saveProjectMemory(currentIdea || els.ideaInput.value);
+  syncCurrentHistoryEntry();
   const t = aggregateStars(starLedger)[doc.agentId];
   feed(`<b>${esc(doc.agent)}</b> awarded <b>${stars}★</b> for ${esc(doc.title)} — now ${t ? `${formatStarAverage(t.average)}/5 average, ${t.total}★ total` : ""}. Stars stay in this browser.`);
 }
@@ -1119,27 +1248,24 @@ function saveProjectMemory(idea){
     els.projectMemoryStatus.textContent = "Project memory could not be saved in this browser (storage full or blocked). Your documents above are unaffected — download the pack to keep them.";
   }
 }
-function restoreProjectMemory(){
-  let memory = null;
-  try { memory = validateProjectMemory(JSON.parse(localStorage.getItem(PROJECT_MEMORY_KEY) || "null")); }
-  catch(e) { memory = null; }
-  if (!memory) {
-    els.projectMemoryStatus.textContent = projectMemoryStatusText(null);
-    return false;
-  }
-  els.ideaInput.value = memory.idea;
-  /* Custom agents from project memory: bring back any missing from settings
-     (e.g. settings were cleared), never overwrite ones edited since. */
+/* Put a saved snapshot (project memory or a history entry) back on screen:
+   idea, chat, documents and any missing custom agents. Restored text is
+   escaped / set as textContent, never injected as HTML, and documents are
+   copied so later star awards never mutate the stored entry in memory. */
+function applyProjectSnapshot(snapshot){
+  els.ideaInput.value = snapshot.idea || "";
+  /* Bring back custom agents missing from settings (e.g. settings were
+     cleared), never overwrite ones the user has edited since. */
   const beforeCustoms = agents.filter(a => !a.builtin).length;
-  agents = mergeCustomAgents(agents, memory.customAgents || []);
+  agents = mergeCustomAgents(agents, snapshot.customAgents || []);
   const restoredCustoms = agents.filter(a => !a.builtin).length - beforeCustoms;
   if (restoredCustoms > 0) { renderCrew(); renderCosts(); saveSettings(); }
-  conversation = memory.conversation.slice();
+  conversation = (snapshot.conversation || []).map(m => ({ ...m }));
   els.chatLog.innerHTML = "";
   conversation.forEach(m => renderChatMessage(m.who, m.text, m.who === "You"));
-  documents = memory.documents.slice();
-  currentIdea = memory.idea;
-  currentRunId = memory.runId || ("restored-" + memory.savedAt);
+  documents = (snapshot.documents || []).map(d => ({ ...d }));
+  currentIdea = snapshot.idea || "";
+  currentRunId = snapshot.runId || snapshot.id || ("restored-" + (snapshot.savedAt || snapshot.createdAt || ""));
   starsUnlocked = documents.some(d => d.agentId === "judge" || d.agent === "Judge");
   els.docWindow.innerHTML = "";
   documents.forEach((d, i) => {
@@ -1151,10 +1277,149 @@ function restoreProjectMemory(){
     els.docWindow.appendChild(wrap);
     renderStarRow(wrap.querySelector(".star-row"), d);
   });
-  els.projectMemoryStatus.textContent = projectMemoryStatusText(memory);
   renderStoryboard();
+  return restoredCustoms;
+}
+function restoreProjectMemory(){
+  let memory = null;
+  try { memory = validateProjectMemory(JSON.parse(localStorage.getItem(PROJECT_MEMORY_KEY) || "null")); }
+  catch(e) { memory = null; }
+  if (!memory) {
+    els.projectMemoryStatus.textContent = projectMemoryStatusText(null);
+    return false;
+  }
+  const restoredCustoms = applyProjectSnapshot(memory);
+  els.projectMemoryStatus.textContent = projectMemoryStatusText(memory);
   feed(`<b>Project memory restored</b> — last project from ${esc(new Date(memory.savedAt).toLocaleString())}, ${memory.documents.length} document(s)${restoredCustoms > 0 ? `, ${restoredCustoms} custom agent(s) brought back` : ""}${memory.verdict ? `, Judge verdict <b>${esc(memory.verdict)}</b>` : ""}. Saved only in this browser; no API key is stored in project memory.`);
   return true;
+}
+
+/* ---------- production history (browser only, never the API key) ----------
+   Past productions under their own browser-local key, newest first, capped
+   at PRODUCTION_HISTORY_CAP. History is never included in the shareable
+   setup export, importing a setup never touches it, and recording,
+   restoring or deleting entries is local-only — demo mode still makes
+   zero network requests. */
+function loadProductionHistory(){
+  try { productionHistory = cleanHistoryList(JSON.parse(localStorage.getItem(PRODUCTION_HISTORY_KEY) || "null")); }
+  catch(e) { productionHistory = []; }
+  renderProductionHistory();
+}
+function saveProductionHistory(){
+  let entries = productionHistory;
+  for (;;){
+    try {
+      localStorage.setItem(PRODUCTION_HISTORY_KEY, JSON.stringify(buildProductionHistoryStore(entries)));
+      productionHistory = entries;
+      return true;
+    } catch(e) {
+      if (entries.length <= 1){
+        els.productionHistoryStatus.textContent = "Production history could not be saved in this browser (storage full or blocked). Documents on screen are unaffected — download the pack to keep them.";
+        return false;
+      }
+      entries = entries.slice(0, -1); /* drop the oldest and retry */
+    }
+  }
+}
+function renderProductionHistory(){
+  if (!els.productionHistoryList) return;
+  els.productionHistoryStatus.textContent = productionHistory.length
+    ? `${productionHistory.length} past production(s) saved in this browser only (newest first, max ${PRODUCTION_HISTORY_CAP} kept — older ones fall off). Restore puts one back on screen; your API key is never stored here and history is never in the setup export.`
+    : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Your API key is never stored here and history is never in the setup export.`;
+  els.clearProductionHistoryBtn.disabled = running || !productionHistory.length;
+  els.productionHistoryList.innerHTML = productionHistory.map(entry => {
+    const idea = entry.idea.length > 160 ? entry.idea.slice(0, 157) + "…" : entry.idea;
+    const summary = summarizeHistoryEntry(entry);
+    return `
+    <div class="history-row">
+      <div class="history-main">
+        <strong>${esc(idea || "(no idea text)")}</strong>
+        <span>${esc(new Date(entry.createdAt).toLocaleString())} · ${esc(historySummaryText(entry))}${entry.id === currentRunId ? " · on screen now" : ""}</span>
+        ${summary.titles.length ? `<span>Pack: ${esc(summary.titles.join(" · "))}</span>` : ""}
+      </div>
+      <span class="history-mode ${entry.mode}">${entry.mode === "live" ? "LIVE" : "DEMO"}</span>
+      <span class="history-btns">
+        <button data-history-restore="${esc(entry.id)}" ${running ? "disabled" : ""}>Restore</button>
+        <button data-history-delete="${esc(entry.id)}" ${running ? "disabled" : ""}>Delete</button>
+      </span>
+    </div>`;
+  }).join("");
+  els.productionHistoryList.querySelectorAll("[data-history-restore]").forEach(btn =>
+    btn.addEventListener("click", () => restoreHistoryEntry(btn.dataset.historyRestore)));
+  els.productionHistoryList.querySelectorAll("[data-history-delete]").forEach(btn =>
+    btn.addEventListener("click", () => deleteHistoryEntry(btn.dataset.historyDelete)));
+}
+function guardHistoryEdit(){
+  if (!running) return false;
+  chat("Boss", "Stop the production before restoring, deleting or clearing production history.");
+  return true;
+}
+/* Record (or update) the production on screen. Called as each document
+   lands and once more at the end, so even a stopped production is kept;
+   upsert by run id means one entry per production, never duplicates. */
+function recordProductionHistory(idea){
+  if (!documents.length || !currentRunId) return;
+  const existing = productionHistory.find(e => e.id === currentRunId);
+  productionHistory = upsertHistoryEntry(productionHistory, {
+    id: currentRunId,
+    createdAt: existing ? existing.createdAt : new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    mode: currentRunMode || (existing ? existing.mode : (isDemo() ? "demo" : "live")),
+    providerLabel: currentRunProviderLabel || (existing ? existing.providerLabel : ""),
+    idea: idea || currentIdea || els.ideaInput.value,
+    conversation, documents,
+    customAgents: agents.filter(a => !a.builtin)
+  });
+  saveProductionHistory();
+  renderProductionHistory();
+}
+/* Keep the stored entry in step when stars change on a restored or just-
+   finished production, without inventing an entry (or a mode) for a
+   production that was never recorded. */
+function syncCurrentHistoryEntry(){
+  const existing = productionHistory.find(e => e.id === currentRunId);
+  if (!existing) return;
+  currentRunMode = existing.mode;
+  currentRunProviderLabel = existing.providerLabel;
+  recordProductionHistory(currentIdea || els.ideaInput.value);
+}
+function restoreHistoryEntry(id){
+  if (guardHistoryEdit()) return;
+  const entry = productionHistory.find(e => e.id === id);
+  if (!entry) { renderProductionHistory(); return; }
+  const restoredCustoms = applyProjectSnapshot(entry);
+  currentRunMode = entry.mode;
+  currentRunProviderLabel = entry.providerLabel;
+  agents.forEach(a => { setAgentState(a, "", "Waiting"); const s = $("stamp-" + a.id); if (s) s.className = "stamp"; });
+  if (entry.verdict){
+    const judge = agents.find(a => a.id === "judge");
+    if (judge) showStamp(judge, entry.verdict === "PASS");
+  }
+  /* The restored production becomes the last project too, so a reload
+     brings it back; history itself, settings and the saved key are
+     untouched, and restoring never re-records or reorders history. */
+  saveProjectMemory(entry.idea);
+  renderProductionHistory();
+  els.docWindow.scrollTop = 0;
+  feed(`<b>Production restored from history</b> — ${esc(new Date(entry.createdAt).toLocaleString())}, ${esc(historySummaryText(entry))}${restoredCustoms > 0 ? `, ${restoredCustoms} custom agent(s) brought back` : ""}. Saved only in this browser; no API key was stored or needed.`);
+  chat("Boss", "Restored that production from history — idea, chat and documents are back on screen. Run it again, award stars, or download the pack. Your settings and saved key were not changed.");
+}
+function deleteHistoryEntry(id){
+  if (guardHistoryEdit()) return;
+  const entry = productionHistory.find(e => e.id === id);
+  if (!entry) { renderProductionHistory(); return; }
+  productionHistory = removeHistoryEntry(productionHistory, id);
+  saveProductionHistory();
+  renderProductionHistory();
+  feed(`<b>Production deleted from history</b> — ${esc(new Date(entry.createdAt).toLocaleString())}, ${esc(historySummaryText(entry))}. ${productionHistory.length} past production(s) remain in this browser. Documents on screen, project memory and your saved key are untouched.`);
+}
+function clearProductionHistory(){
+  if (guardHistoryEdit() || !productionHistory.length) return;
+  const count = productionHistory.length;
+  productionHistory = [];
+  saveProductionHistory();
+  renderProductionHistory();
+  feed(`<b>Production history cleared</b> — ${count} past production(s) removed from this browser. Documents on screen, project memory, stars and your saved key are untouched.`);
 }
 
 /* ---------- production flow: Boss -> Vision -> Lens -> Cut -> Memory -> customs -> Judge ---------- */
@@ -1168,10 +1433,15 @@ async function runProduction(){
   els.runBtn.disabled = true; els.stopBtn.disabled = false;
   currentIdea = idea;
   currentRunId = "run-" + Date.now().toString(36) + "-" + Math.floor(Math.random() * 1e6).toString(36);
+  /* Mode is captured now for production history: demo, or live with the
+     provider's display label only — never the key. */
+  currentRunMode = isDemo() ? "demo" : "live";
+  currentRunProviderLabel = isDemo() ? "" : PROVIDERS[els.providerSelect.value].label;
   starsUnlocked = false;
   documents = []; els.docWindow.innerHTML = ""; renderStoryboard(); els.activityFeed.innerHTML = "";
   agents.forEach(a => { setAgentState(a, "", "Waiting"); const s = $("stamp-" + a.id); if (s) s.className = "stamp"; });
   renderCosts();
+  renderProductionHistory(); /* restore/delete/clear stay disabled while running */
   chat("You", idea, true);
   feed(isDemo()
     ? "<b>Demo mode</b> — simulated crew, zero network requests, free."
@@ -1212,19 +1482,22 @@ async function runProduction(){
         chat("Judge", (pass ? "Gate passed. Read the QC document for any required fixes before generating." : "Gate failed. Fix the named defects and run again — nobody generates past a FAIL.") + " Stars are unlocked: award 1-5 under each document.");
       }
       saveProjectMemory(idea);
+      recordProductionHistory(idea);
       await sleep(450);
     }
-    chat("Boss", "Production pack complete — plan, shot list, camera spec, edit plan, continuity locks and QC gate. Copy the documents, download the conversation + documents pack below the studio window, or export your studio setup (no API key) from the left panel. This project is saved in project memory in this browser only (no API key), so it is restored next visit. Award Judge reward stars under each document — they stay in this browser and ride along in the Markdown pack, never in the setup export. Still to come: live preview, voice mode and MCP.");
+    chat("Boss", "Production pack complete — plan, shot list, camera spec, edit plan, continuity locks and QC gate. Copy the documents, download the conversation + documents pack below the studio window, or export your studio setup (no API key) from the left panel. This project is saved in project memory in this browser only (no API key), so it is restored next visit. Award Judge reward stars under each document — they stay in this browser and ride along in the Markdown pack, never in the setup export. This production is also in Production history (left panel, this browser only, no API key, never in the setup export) — restore it any time. Still to come: voice mode and MCP.");
   } catch(err){
     const msg = err.name === "AbortError" ? "Stopped by you." : err.message;
     feed(`<b>Stopped:</b> ${esc(msg)}`);
     chat("Boss", "Production stopped: " + msg);
     agents.forEach(a => { const c = $("agent-" + a.id); if (c && c.classList.contains("working")) setAgentState(a, "failed", "Stopped"); });
   } finally {
-    if (documents.length) saveProjectMemory(idea);
+    if (documents.length) { saveProjectMemory(idea); recordProductionHistory(idea); }
     running = false;
     els.runBtn.disabled = false; els.stopBtn.disabled = true;
     renderCosts();
+    renderProductionHistory();
+    if (documents.length) feed(`<b>Saved to production history</b> — ${productionHistory.length} past production(s) kept in this browser (max ${PRODUCTION_HISTORY_CAP}, newest first). Restore or delete them from the left panel. No API key is stored in history, and history is never included in the setup export.`);
   }
 }
 
@@ -1257,6 +1530,7 @@ els.clearProjectMemoryBtn.addEventListener("click", () => {
   els.projectMemoryStatus.textContent = projectMemoryStatusText(null);
   feed("<b>Project memory cleared</b> from this browser. The documents on screen stay until you run a new production" + (running ? ", and the running production will save again when its next document finishes." : "."));
 });
+els.clearProductionHistoryBtn.addEventListener("click", clearProductionHistory);
 [els.inputPriceInput, els.outputPriceInput].forEach(el => el.addEventListener("input", () => {
   saveUsagePrices();
   renderCosts();
@@ -1279,6 +1553,7 @@ els.clearStarsBtn.addEventListener("click", () => {
   renderStars();
   updateStarRows();
   if (documents.length) saveProjectMemory(currentIdea || els.ideaInput.value);
+  syncCurrentHistoryEntry();
   feed("<b>All Judge reward stars cleared</b> from this browser. Documents, project memory and your saved key are untouched.");
 });
 els.runBtn.addEventListener("click", runProduction);
@@ -1390,6 +1665,7 @@ els.importSetupInput.addEventListener("change", async () => {
 loadSettings();
 loadUsagePrices();
 loadStars();
+loadProductionHistory();
 if (!els.modelInput.value) els.modelInput.value = PROVIDERS[els.providerSelect.value].model;
 els.providerHint.textContent = PROVIDERS[els.providerSelect.value].hint;
 if (els.providerSelect.value === "custom") { els.endpointInput.hidden = false; els.endpointLabel.hidden = false; }
@@ -1399,5 +1675,6 @@ renderStars();
 renderStoryboard();
 updateModeBadge();
 const restoredProject = restoreProjectMemory();
-if (!restoredProject) chat("Boss", "Welcome to the studio. Give me a film idea: I greenlight it, Vision locks the shot list, Lens specs camera and light, Cut plans the edit, Memory locks continuity, and Judge gates the pack. No API key? Demo mode runs the full crew free.");
+renderProductionHistory(); /* mark the restored production "on screen now" */
+if (!restoredProject) chat("Boss", "Welcome to the studio. Give me a film idea: I greenlight it, Vision locks the shot list, Lens specs camera and light, Cut plans the edit, Memory locks continuity, and Judge gates the pack. No API key? Demo mode runs the full crew free. Past productions are kept in Production history on the left — this browser only, no API key stored.");
 feed(`<b>Crew ready:</b> ${esc(buildRunOrder(agents).map(a => a.name).join(" → "))}. Add, edit or remove unlimited custom agents from the left panel — enabled ones work after Memory, before Judge; load the sample Sound agent to see a demo document.`);

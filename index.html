@@ -83,7 +83,7 @@
 
     <details class="settings">
       <summary>💾 Share / backup studio setup</summary>
-      <p class="hint">Export your provider, model, custom endpoint, thinking levels and custom agents as a JSON file you can share or restore on another browser. <strong>Your API key is never included</strong> — importing a setup never overwrites or clears the key saved in this browser, and any secret-looking fields in an imported file are stripped and ignored.</p>
+      <p class="hint">Export your provider, model, custom endpoint, thinking levels and custom agents as a JSON file you can share or restore on another browser. <strong>Your API key is never included</strong> — importing a setup never overwrites or clears the key saved in this browser, any secret-looking fields in an imported file are stripped and ignored, and production history is never included either.</p>
       <div class="row">
         <button id="exportSetupBtn">Export setup (.json, no key)</button>
       </div>
@@ -98,6 +98,16 @@
       <p class="hint" id="projectMemoryStatus">No project memory saved in this browser yet.</p>
       <div class="row">
         <button id="clearProjectMemoryBtn">Clear project memory</button>
+      </div>
+    </details>
+
+    <details class="settings" id="productionHistoryPanel">
+      <summary>🗂️ Production history (this browser only)</summary>
+      <p class="hint">Every production — finished or stopped — is saved here automatically with its film idea, date, mode (Demo, or Live with the provider name) and its documents/pack summary, newest first, <strong>max 12 kept</strong> (older ones fall off). <strong>Restore</strong> puts a past production back on screen (idea, chat and documents, and it becomes the project restored next visit) without changing your settings or saved key; <strong>Delete</strong> removes one entry and <strong>Clear all history</strong> removes them all, leaving the documents on screen, project memory, stars and your key untouched. History lives <strong>only in this browser</strong> under its own storage key: <strong>your API key is never stored in it</strong>, it is <strong>never included in the shareable setup export</strong>, and importing a setup never touches it. Recording and restoring are local-only, so Demo mode still makes zero network requests.</p>
+      <p class="hint" id="productionHistoryStatus">No past productions yet.</p>
+      <div id="productionHistoryList" class="history-list"></div>
+      <div class="row">
+        <button id="clearProductionHistoryBtn" disabled>Clear all history</button>
       </div>
     </details>
   </section>
@@ -155,7 +165,7 @@
 </main>
 
 <footer>
-  <p>Studio Chat Phase 2 · English only · Universal · Keys, project memory and reward stars stay in your browser · Documents, not theatre: every agent produces a document the next one gates.</p>
+  <p>Studio Chat Phase 2 · English only · Universal · Keys, project memory, production history and reward stars stay in your browser · Documents, not theatre: every agent produces a document the next one gates.</p>
 </footer>
 <script src="app.js"></script>
 </body>

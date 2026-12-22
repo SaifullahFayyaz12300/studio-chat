@@ -84,6 +84,13 @@ document window line by line where the provider supports streaming.
   stored only in this browser under their own storage key. They are
   included in the downloaded Markdown pack, and deliberately never
   included in the shareable setup export.
+- **Production history never contains your key.** Past productions
+  (idea, date, Demo/Live mode with provider name, conversation,
+  documents and custom agents) are stored only in this browser under
+  their own storage key, capped at the 12 most recent; secret-looking
+  fields are stripped by construction before anything is stored or
+  restored. History is deliberately never included in the shareable
+  setup export, and importing a setup never touches it.
 
 ## Features in Phase 2
 
@@ -144,6 +151,25 @@ document window line by line where the provider supports streaming.
   included in the Markdown pack, and never included in the setup
   export. Awarding stars is local-only, so demo mode still makes zero
   network requests.
+- **Production history** — every production, finished or stopped, is
+  saved automatically as its documents land (one entry per production,
+  updated in place, never duplicated): film idea, date, mode (Demo, or
+  Live with the provider name), conversation, documents/pack summary
+  (document titles, agents, Judge verdict, stars awarded) and custom
+  agents. The list is newest first and capped at 12 past productions —
+  older ones fall off, and sizes are capped per entry. **Restore**
+  puts a past production back on screen (idea, chat and documents,
+  missing custom agents brought back, Judge stamp shown) and makes it
+  the project restored next visit, without changing your settings or
+  saved key and without reordering history; **Delete** removes one
+  entry and **Clear all history** removes them all, leaving the
+  documents on screen, project memory, stars and your key untouched.
+  Restore/delete/clear are paused while a production is running.
+  History is stored only in this browser under its own storage key,
+  restored text is escaped (never injected as HTML), **your API key is
+  never stored in it**, it is **never included in the setup export**,
+  and recording/restoring is local-only, so Demo mode still makes zero
+  network requests.
 - **Copy documents / download the conversation + documents pack** as
   Markdown (including any stars awarded).
 - **English only, universal** — any film, genre, model, user.
@@ -174,6 +200,7 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   project memory, in the Markdown pack but never the setup export).
 - **Done:** live preview storyboard — shot cards (number, timing, label, sources) built live from Vision/Lens documents as they stream, demo included, zero network.
 - **Done:** custom agents — add/edit/remove your own named agents (name, role, system prompt, emoji-free label badge + colour, thinking level, in-run toggle, move up/down order), browser-local only, in setup export/import and project-memory restore, with a sample Sound agent and demo sample documents (zero network).
+- **Done:** production history — past productions (idea, date, Demo/Live mode, documents/pack summary) saved browser-local only, capped at 12, with restore + delete + clear-all, never storing the API key and never in the setup export, demo included with zero network.
 - **Next:** voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.
