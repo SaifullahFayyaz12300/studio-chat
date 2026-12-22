@@ -165,6 +165,15 @@ document window line by line where the provider supports streaming.
   entry and **Clear all history** removes them all, leaving the
   documents on screen, project memory, stars and your key untouched.
   Restore/delete/clear are paused while a production is running.
+  **Search / filter history** finds a past production fast: type words
+  (every word must match — searched across the film idea, agents,
+  document titles and text, conversation, custom agents, Judge verdict
+  PASS/FAIL, provider name and date) and/or limit the list to Demo only
+  or Live only, with a live "showing X of Y" count and a **Clear
+  search** button. Filtering is view-only — it never deletes, reorders
+  or changes stored history, project memory, settings or your key, the
+  search text itself is never saved anywhere, and it works in Demo mode
+  with zero network requests.
   History is stored only in this browser under its own storage key,
   restored text is escaped (never injected as HTML), **your API key is
   never stored in it**, it is **never included in the setup export**,
@@ -201,6 +210,7 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
 - **Done:** live preview storyboard — shot cards (number, timing, label, sources) built live from Vision/Lens documents as they stream, demo included, zero network.
 - **Done:** custom agents — add/edit/remove your own named agents (name, role, system prompt, emoji-free label badge + colour, thinking level, in-run toggle, move up/down order), browser-local only, in setup export/import and project-memory restore, with a sample Sound agent and demo sample documents (zero network).
 - **Done:** production history — past productions (idea, date, Demo/Live mode, documents/pack summary) saved browser-local only, capped at 12, with restore + delete + clear-all, never storing the API key and never in the setup export, demo included with zero network.
+- **Done:** production history search/filter — word search (all words must match) across idea, agents, documents, chat, verdict, provider and date, plus Demo-only/Live-only filter, showing-X-of-Y count and clear-search; view-only, search text never saved, browser-local, demo included with zero network.
 - **Next:** voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.

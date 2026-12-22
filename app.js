@@ -44,7 +44,7 @@ let agents = [
 
 const $ = (id) => document.getElementById(id);
 const els = {};
-["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistoryList","clearProductionHistoryBtn","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
+["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistorySearch","productionHistoryModeFilter","clearProductionHistoryFilterBtn","productionHistoryFilterStatus","productionHistoryList","clearProductionHistoryBtn","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
   .forEach(id => els[id] = $(id));
 
 let running = false, abortController = null;
@@ -665,6 +665,54 @@ function historySummaryText(rawEntry){
 function buildProductionHistoryStore(entries){
   return { schema: PRODUCTION_HISTORY_SCHEMA, version: PRODUCTION_HISTORY_VERSION,
     entries: cleanHistoryList(entries) };
+}
+
+/* Search/filter is a view over cleaned history only: it reads fields the
+   history cleaner already kept (never a key — none is stored), matches
+   every search word (AND), and never mutates, stores or exports anything.
+   The search text itself is not saved anywhere. */
+function cleanHistoryFilterMode(value){
+  return value === "demo" || value === "live" ? value : "all";
+}
+function historySearchTerms(query){
+  return cleanString(query, 200).toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
+}
+function historyEntrySearchText(rawEntry){
+  const entry = cleanHistoryEntry(rawEntry);
+  if (!entry) return "";
+  const parts = [entry.idea, entry.mode, entry.providerLabel, entry.verdict || "",
+    entry.createdAt, entry.createdAt.slice(0, 10)];
+  entry.documents.forEach(d => parts.push(d.agent, d.title, d.text));
+  entry.conversation.forEach(m => parts.push(m.who, m.text));
+  entry.customAgents.forEach(a => parts.push(a.name, a.role, a.label));
+  return parts.join("\n").toLowerCase();
+}
+function matchesHistoryFilter(rawEntry, query, mode){
+  const entry = cleanHistoryEntry(rawEntry);
+  if (!entry) return false;
+  const wanted = cleanHistoryFilterMode(mode);
+  if (wanted !== "all" && entry.mode !== wanted) return false;
+  const terms = historySearchTerms(query);
+  if (!terms.length) return true;
+  const haystack = historyEntrySearchText(entry);
+  return terms.every(term => haystack.includes(term));
+}
+/* Filtered view keeps the stored newest-first order and the cap; the
+   underlying history list is returned untouched when nothing is filtered. */
+function filterProductionHistory(entries, query, mode){
+  return cleanHistoryList(entries).filter(entry => matchesHistoryFilter(entry, query, mode));
+}
+function historyFilterStatusText(total, shown, query, mode){
+  const terms = historySearchTerms(query);
+  const wanted = cleanHistoryFilterMode(mode);
+  if (!total) return "Nothing to search yet — past productions will appear here.";
+  if (!terms.length && wanted === "all")
+    return `Showing all ${total} past production(s). Search words must all match (idea, agents, documents, chat, verdict or date).`;
+  const what = [terms.length ? `matching "${terms.join(" ")}"` : "",
+    wanted !== "all" ? (wanted === "live" ? "Live only" : "Demo only") : ""].filter(Boolean).join(", ");
+  return shown
+    ? `Showing ${shown} of ${total} past production(s) ${what}. Clear the search to see them all — filtering never deletes or changes history.`
+    : `No past productions ${what} (0 of ${total} shown). Clear the search to see them all — nothing was deleted.`;
 }
 /* HISTORY PURE END */
 
@@ -1323,11 +1371,22 @@ function saveProductionHistory(){
 }
 function renderProductionHistory(){
   if (!els.productionHistoryList) return;
+  /* Search/filter is view-only: it never changes stored history, project
+     memory, settings or the saved key, and the search text is not saved. */
+  const query = els.productionHistorySearch ? els.productionHistorySearch.value : "";
+  const mode = els.productionHistoryModeFilter ? els.productionHistoryModeFilter.value : "all";
+  const visible = filterProductionHistory(productionHistory, query, mode);
   els.productionHistoryStatus.textContent = productionHistory.length
     ? `${productionHistory.length} past production(s) saved in this browser only (newest first, max ${PRODUCTION_HISTORY_CAP} kept — older ones fall off). Restore puts one back on screen; your API key is never stored here and history is never in the setup export.`
     : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Your API key is never stored here and history is never in the setup export.`;
+  if (els.productionHistoryFilterStatus)
+    els.productionHistoryFilterStatus.textContent =
+      historyFilterStatusText(productionHistory.length, visible.length, query, mode);
+  if (els.clearProductionHistoryFilterBtn)
+    els.clearProductionHistoryFilterBtn.disabled =
+      !historySearchTerms(query).length && cleanHistoryFilterMode(mode) === "all";
   els.clearProductionHistoryBtn.disabled = running || !productionHistory.length;
-  els.productionHistoryList.innerHTML = productionHistory.map(entry => {
+  els.productionHistoryList.innerHTML = (visible.length ? visible.map(entry => {
     const idea = entry.idea.length > 160 ? entry.idea.slice(0, 157) + "…" : entry.idea;
     const summary = summarizeHistoryEntry(entry);
     return `
@@ -1343,7 +1402,9 @@ function renderProductionHistory(){
         <button data-history-delete="${esc(entry.id)}" ${running ? "disabled" : ""}>Delete</button>
       </span>
     </div>`;
-  }).join("");
+  }).join("") : (productionHistory.length
+    ? `<p class="hint history-empty">No past productions match this search/filter. Clear the search to see all ${productionHistory.length} — filtering never deletes anything.</p>`
+    : ""));
   els.productionHistoryList.querySelectorAll("[data-history-restore]").forEach(btn =>
     btn.addEventListener("click", () => restoreHistoryEntry(btn.dataset.historyRestore)));
   els.productionHistoryList.querySelectorAll("[data-history-delete]").forEach(btn =>
@@ -1531,6 +1592,16 @@ els.clearProjectMemoryBtn.addEventListener("click", () => {
   feed("<b>Project memory cleared</b> from this browser. The documents on screen stay until you run a new production" + (running ? ", and the running production will save again when its next document finishes." : "."));
 });
 els.clearProductionHistoryBtn.addEventListener("click", clearProductionHistory);
+[els.productionHistorySearch, els.productionHistoryModeFilter].forEach(el => {
+  if (el) el.addEventListener("input", renderProductionHistory);
+  if (el) el.addEventListener("change", renderProductionHistory);
+});
+if (els.clearProductionHistoryFilterBtn) els.clearProductionHistoryFilterBtn.addEventListener("click", () => {
+  if (els.productionHistorySearch) els.productionHistorySearch.value = "";
+  if (els.productionHistoryModeFilter) els.productionHistoryModeFilter.value = "all";
+  renderProductionHistory();
+  if (els.productionHistorySearch) els.productionHistorySearch.focus();
+});
 [els.inputPriceInput, els.outputPriceInput].forEach(el => el.addEventListener("input", () => {
   saveUsagePrices();
   renderCosts();
