@@ -83,3 +83,35 @@ button.primary{background:var(--accent);color:#1a1405;border-color:var(--accent)
 .cursor::after{content:"▌";color:var(--accent);animation:blink .8s steps(1) infinite}
 @keyframes blink{50%{opacity:0}}
 footer{padding:6px 22px 22px;color:var(--muted);font-size:13px}
+
+/* live preview storyboard */
+.storyboard{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin:8px 0 16px}
+.shot-card{border:1px solid #2a2f3a;border-radius:10px;padding:10px;background:#12151d}
+.shot-card:focus{outline:2px solid #f2c14e;outline-offset:2px}
+.shot-frame{display:flex;justify-content:space-between;align-items:center;aspect-ratio:16/9;border-radius:6px;background:linear-gradient(135deg,#1d2333,#0d0f14);padding:8px;margin-bottom:8px}
+.shot-number{font-size:28px;font-weight:700;color:#f2c14e}
+.shot-time{font-size:12px;color:#c8cede;background:rgba(0,0,0,.45);padding:2px 7px;border-radius:99px}
+.shot-label{font-weight:600;margin-bottom:4px}
+.shot-card p{font-size:13px;line-height:1.45;margin:0 0 6px;color:#d6dae4}
+.shot-sources{font-size:11px;color:#8b93a7;text-transform:uppercase;letter-spacing:.04em}
+
+/* custom agents: coloured text badge, edit/remove list */
+.agent-badge{display:inline-flex;align-items:center;justify-content:center;min-width:56px;height:56px;padding:0 10px;border-radius:14px;color:#10121c;font-weight:900;font-size:18px;letter-spacing:.06em}
+.agent-badge.small{min-width:44px;height:36px;font-size:13px;border-radius:9px;flex:0 0 auto}
+.agent.custom{border-color:var(--agent-color,var(--border))}
+.agent.paused{opacity:.62}
+.agent.working .agent-badge{animation:bob .55s ease-in-out infinite alternate}
+.custom-tag{font-size:12px;font-weight:700;color:var(--agent-color,var(--accent2));margin:2px 0 4px}
+.agent-actions{display:flex;gap:8px;justify-content:center;margin-top:8px;flex-wrap:wrap}
+.agent-actions button{padding:4px 12px;font-size:12px}
+.check-label{display:flex;align-items:center;gap:8px;font-weight:600}
+.check-label input[type="checkbox"]{width:auto}
+.check-label.inline{margin:0;font-size:13px;white-space:nowrap}
+input[type="color"]{height:42px;padding:4px;cursor:pointer}
+.custom-agent-list{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.custom-agent-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--panel2);border:1px solid var(--border);border-left:4px solid var(--agent-color,var(--accent2));border-radius:10px;padding:8px 10px}
+.custom-agent-row.paused{opacity:.62}
+.custom-agent-main{flex:1 1 150px;display:flex;flex-direction:column;min-width:0}
+.custom-agent-main span{color:var(--muted);font-size:13px}
+.custom-agent-btns{display:flex;gap:6px;flex-wrap:wrap}
+.custom-agent-btns button{padding:4px 10px;font-size:12px}

@@ -42,22 +42,43 @@
       <p class="hint" id="providerHint"></p>
     </details>
 
-    <details class="settings">
-      <summary>➕ Add agent (infinite crew, no limit)</summary>
+    <details class="settings" id="customAgentsPanel">
+      <summary>Custom agents — add, edit, remove (infinite crew, no limit)</summary>
+      <p class="hint">Your own named agents, stored <strong>only in this browser</strong> (never an API key). Enabled custom agents run after the built-in crew (after Memory) and before Judge, so Judge still gates everything; pause one to keep it in the crew but out of the run, and use Move up/down to set their order. They travel in the setup export/import (secret fields stripped) and in project memory, so they come back on restore. Demo mode gives each custom agent a sample document with zero network requests.</p>
       <label for="newAgentName">Name</label>
-      <input id="newAgentName" type="text" placeholder="Example: Sound">
-      <label for="newAgentJob">Job</label>
-      <input id="newAgentJob" type="text" placeholder="Example: Sound Designer — music, effects, mix">
-      <label for="newAgentRules">Rules</label>
-      <textarea id="newAgentRules" rows="2" placeholder="Example: Never overpower dialogue. Name exact levels and cue points."></textarea>
+      <input id="newAgentName" type="text" maxlength="80" placeholder="Example: Sound">
+      <label for="newAgentRole">Role</label>
+      <input id="newAgentRole" type="text" maxlength="200" placeholder="Example: Sound Designer — music, effects, mix">
+      <label for="newAgentPrompt">System prompt</label>
+      <textarea id="newAgentPrompt" rows="3" placeholder="Example: You are Sound, the Sound Designer. Never overpower dialogue. Name exact levels and cue points. Produce one document Judge can gate."></textarea>
+      <div class="price-row">
+        <div>
+          <label for="newAgentLabel">Label (short text badge, no emoji)</label>
+          <input id="newAgentLabel" type="text" maxlength="6" placeholder="Auto from name, e.g. SND">
+        </div>
+        <div>
+          <label for="newAgentColor">Badge colour</label>
+          <input id="newAgentColor" type="color" value="#5cc8ff">
+        </div>
+      </div>
       <label for="newAgentThinking">Thinking level</label>
       <select id="newAgentThinking">
         <option value="low">Low — fast, cheap</option>
         <option value="medium" selected>Medium — normal work</option>
         <option value="high">High — deep thinking</option>
       </select>
-      <button id="addAgentBtn" class="primary">Add to crew</button>
-      <p class="hint">Custom agents join the production sequence after Memory and before Judge, so Judge still gates everything. There is no limit on crew size — more agents simply cost more API usage, shown on the cost meter.</p>
+      <label class="check-label" for="newAgentEnabled">
+        <input id="newAgentEnabled" type="checkbox" checked>
+        Include in production run (after Memory, before Judge)
+      </label>
+      <div class="row">
+        <button id="addAgentBtn" class="primary">Add to crew</button>
+        <button id="cancelEditAgentBtn" hidden>Cancel edit</button>
+        <button id="loadSampleAgentBtn">Add sample agent (Sound)</button>
+      </div>
+      <p class="hint" id="customAgentStatus">No custom agents yet. Add one above, or load the sample Sound agent and run Demo mode to see its sample document.</p>
+      <div id="customAgentList" class="custom-agent-list"></div>
+      <p class="hint">There is no limit on crew size — more agents simply cost more API usage, shown on the cost meter.</p>
     </details>
 
     <details class="settings">
@@ -73,7 +94,7 @@
 
     <details class="settings">
       <summary>🧠 Project memory (this browser only)</summary>
-      <p class="hint">Your last project — film idea, chat and documents — is saved automatically as each document finishes, in this browser only (separate from your settings), and restored next visit. <strong>Your API key is never stored in project memory.</strong> Clearing it does not clear the documents on screen or your saved key.</p>
+      <p class="hint">Your last project — film idea, chat, documents and your custom agents — is saved automatically as each document finishes, in this browser only (separate from your settings), and restored next visit (custom agents missing from settings are brought back; ones you edited since are kept). <strong>Your API key is never stored in project memory.</strong> Clearing it does not clear the documents on screen, your custom agents, or your saved key.</p>
       <p class="hint" id="projectMemoryStatus">No project memory saved in this browser yet.</p>
       <div class="row">
         <button id="clearProjectMemoryBtn">Clear project memory</button>
@@ -119,6 +140,10 @@
 
     <h3>Activity feed</h3>
     <div id="activityFeed" class="activity" aria-live="polite"></div>
+
+    <h3>🎞️ Live preview storyboard</h3>
+    <p class="hint" id="storyboardSummary">Shot cards appear here live as Vision and Lens write their documents.</p>
+    <div id="storyboard" class="storyboard" aria-live="polite"></div>
 
     <h3>Live document window</h3>
     <div id="docWindow" class="doc-window"><p class="hint">Documents appear here line by line as each agent writes them. Boss plans, Vision shot-lists, Lens specs camera and light, Cut plans the edit, Memory locks continuity, Judge stamps PASS or FAIL — then award 1-5 stars under each document.</p></div>

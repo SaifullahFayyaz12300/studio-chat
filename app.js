@@ -44,7 +44,7 @@ let agents = [
 
 const $ = (id) => document.getElementById(id);
 const els = {};
-["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","newAgentName","newAgentJob","newAgentRules","newAgentThinking","addAgentBtn","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","starLines","starTotal","clearStarsBtn"]
+["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
   .forEach(id => els[id] = $(id));
 
 let running = false, abortController = null;
@@ -55,6 +55,7 @@ let starLedger = []; // cleaned star entries, browser-local (see STARS_KEY below
 let currentRunId = ""; // identifies this production so re-rating replaces, never double-counts
 let currentIdea = "";
 let starsUnlocked = false; // true once Judge's document has landed
+let editingCustomAgentId = null; // custom agent loaded into the form, or null when adding
 
 function esc(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function sleep(ms){ return new Promise(r => setTimeout(r, ms)); }
@@ -164,6 +165,51 @@ function formatStarsMarkdown(entries){
 }
 /* STARS PURE END */
 
+
+/* STORYBOARD PURE START — no DOM, no network; unit-testable by extraction.
+   Builds shot cards from agent documents: lines like "Shot 3 (4s) Medium
+   tracking: ..." (Vision/Lens style). Same shot number in later documents
+   enriches the card (sources list) instead of duplicating it. */
+function parseStoryboard(docs){
+  const byNumber = new Map();
+  (Array.isArray(docs) ? docs : []).forEach(doc => {
+    const agent = String((doc && doc.agent) || "Agent").slice(0, 80);
+    String((doc && doc.text) || "").split(/\n/).forEach(line => {
+      const m = /^\s*(?:[-*•]\s*)?Shot\s+(\d{1,3})\s*(?:\((\d+(?:\.\d+)?)\s*s(?:ec(?:onds?)?)?\))?\s*[:\-—]?\s*(.+)$/i.exec(line);
+      if (!m) return;
+      const number = Number(m[1]);
+      if (!number || number > 200) return;
+      const duration = m[2] ? Number(m[2]) : null;
+      const text = m[3].trim().slice(0, 400);
+      if (!text || /^(total|must|exit|entry)\b/i.test(text)) return;
+      const existing = byNumber.get(number);
+      if (existing){
+        if (!existing.sources.includes(agent)) existing.sources.push(agent);
+        if (existing.duration === null && duration !== null) existing.duration = duration;
+        if (text.length > existing.text.length) existing.text = text;
+      } else {
+        byNumber.set(number, { number, duration, text, sources: [agent] });
+      }
+    });
+  });
+  const cards = [...byNumber.values()].sort((a, b) => a.number - b.number);
+  let clock = 0, timed = true;
+  cards.forEach(c => {
+    c.start = timed && c.duration !== null ? clock : null;
+    if (c.duration === null) timed = false; else clock += c.duration;
+    c.end = c.start !== null ? clock : null;
+    const head = c.text.split(/[:.]/)[0].trim();
+    c.label = (head.length > 60 ? head.slice(0, 57) + "…" : head) || ("Shot " + c.number);
+  });
+  return { cards, totalDuration: timed && cards.length ? clock : null };
+}
+function formatClock(seconds){
+  if (seconds === null || seconds === undefined || isNaN(seconds)) return "—";
+  const s = Math.round(Number(seconds));
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+/* STORYBOARD PURE END */
+
 /* EXPORT-IMPORT PURE START — no DOM, no network; unit-testable by extraction.
    A studio setup is shareable configuration ONLY: provider, model, endpoint,
    thinking levels and custom agents. API keys are never read, accepted or
@@ -195,25 +241,159 @@ function sanitizeEndpoint(value){
     return url.href.replace(/\/$/, "");
   } catch(e) { return ""; }
 }
+/* Custom agents: user-defined crew members. Canonical fields are name, role,
+   systemPrompt, label (short emoji-free text badge), color, thinking and
+   enabled (selectable for the run). Legacy job/rules/avatar fields from older
+   setups are accepted on input and mirrored on output for compatibility, but
+   the badge is always text — never an emoji icon. Only known fields are
+   picked, so secret-looking fields (apiKey, token, ...) can never ride along
+   into settings, setup export/import or project memory. */
+const CUSTOM_AGENT_COLORS = ["#5cc8ff", "#ffb340", "#3ddc84", "#ff7ab6", "#b49aff", "#ffd166", "#6ee7c8", "#ff8a5c"];
+const BUILTIN_AGENT_IDS = ["boss", "vision", "lens", "cut", "memory", "judge"];
+const SAMPLE_CUSTOM_AGENT = {
+  id: "custom-sample-sound", name: "Sound", role: "Sound Designer — music, effects, mix",
+  systemPrompt: "You are Sound, the Sound Designer. You own music, effects and the final mix. Never overpower dialogue. Name exact cue points, levels and fades for every locked shot, keep loudness consistent, and flag any sound that would fight the captions. Produce one document Judge can gate.",
+  label: "SND", color: "#6ee7c8", thinking: "medium", enabled: true
+};
+function normalizeAgentColor(value, fallback){
+  const raw = cleanString(value, 16).toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(raw)) return raw;
+  if (/^#[0-9a-f]{3}$/.test(raw)) return "#" + [...raw.slice(1)].map(c => c + c).join("");
+  return CUSTOM_AGENT_COLORS.includes(fallback) ? fallback : CUSTOM_AGENT_COLORS[0];
+}
+function normalizeAgentLabel(value, name){
+  /* Emoji-free by construction: only letters, digits and hyphens survive. */
+  const cleaned = cleanString(value, 12).toUpperCase().replace(/[^A-Z0-9-]/g, "").replace(/^-+|-+$/g, "").slice(0, 6);
+  if (cleaned) return cleaned;
+  const words = cleanString(name, 80).toUpperCase().replace(/[^A-Z0-9 ]/g, " ").split(/\s+/).filter(Boolean);
+  if (!words.length) return "AGT";
+  if (words.length === 1) return words[0].slice(0, 3);
+  return words.map(w => w[0]).join("").slice(0, 4);
+}
+function defaultCustomSystemPrompt(name, role){
+  return `You are ${name}. Role: ${role}. Produce one clear document the next role can gate: stay inside Boss's budget and the locked documents handed to you, be specific with numbers, name risks, and make nothing vague.`;
+}
 function cleanCustomAgent(raw, index, usedIds){
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const name = cleanString(raw.name, 80), job = cleanString(raw.job, 200);
-  if (!name || !job) return null;
+  const name = cleanString(raw.name, 80);
+  const role = cleanString(raw.role, 200) || cleanString(raw.job, 200);
+  if (!name || !role) return null;
+  usedIds = usedIds || new Set(BUILTIN_AGENT_IDS);
   let id = cleanString(raw.id, 80).toLowerCase().replace(/[^a-z0-9_-]/g, "-").replace(/^-+|-+$/g, "");
-  if (!id || usedIds.has(id)) id = `custom-import-${index + 1}`;
+  if (!id || usedIds.has(id)) id = `custom-import-${(index || 0) + 1}`;
   while (usedIds.has(id)) id += "-x";
   usedIds.add(id);
+  const systemPrompt = cleanString(raw.systemPrompt, 4000) || cleanString(raw.rules, 4000)
+    || defaultCustomSystemPrompt(name, role);
   return {
-    id, name, job,
-    rules: cleanString(raw.rules, 4000),
-    avatar: cleanString(raw.avatar, 16) || "🤖",
-    thinking: THINKING[raw.thinking] ? raw.thinking : "medium"
+    id, name, role, job: role,
+    systemPrompt, rules: systemPrompt,
+    label: normalizeAgentLabel(raw.label, name),
+    color: normalizeAgentColor(raw.color, CUSTOM_AGENT_COLORS[(index || 0) % CUSTOM_AGENT_COLORS.length]),
+    thinking: THINKING[raw.thinking] ? raw.thinking : "medium",
+    enabled: raw.enabled !== false
   };
+}
+function cleanCustomAgentList(list, cap){
+  const usedIds = new Set(BUILTIN_AGENT_IDS);
+  return (Array.isArray(list) ? list : []).slice(0, cap || 100)
+    .map((raw, i) => cleanCustomAgent(raw, i, usedIds)).filter(Boolean);
+}
+function customAgentTask(agent){
+  return `Write your document for this film as ${agent.name} (${agent.role || agent.job}). Use the prior documents, stay inside Boss's budget, Vision's locked shot list, Lens's camera spec, Cut's edit plan and Memory's continuity locks, name risks, and make it ready for Judge to gate.`;
+}
+function toCrewCustomAgent(cleaned){
+  return { ...cleaned, builtin: false, task: customAgentTask(cleaned) };
+}
+/* Add a new custom agent (before Judge) or update the existing one in place,
+   keeping its run-order position. Returns a new agents array; builtins are
+   never edited or displaced. */
+function upsertCustomAgent(agents, raw){
+  const list = Array.isArray(agents) ? agents.slice() : [];
+  const existingIdx = raw && typeof raw.id === "string"
+    ? list.findIndex(a => a && !a.builtin && a.id === raw.id) : -1;
+  const usedIds = new Set(list.filter((a, i) => a && i !== existingIdx).map(a => a.id));
+  BUILTIN_AGENT_IDS.forEach(id => usedIds.add(id));
+  const cleaned = cleanCustomAgent(raw, list.filter(a => a && !a.builtin).length, usedIds);
+  if (!cleaned) return { agents: list, agent: null, created: false };
+  const agent = toCrewCustomAgent(cleaned);
+  if (existingIdx >= 0) list[existingIdx] = agent;
+  else {
+    const judgeIdx = list.findIndex(a => a && a.id === "judge");
+    list.splice(judgeIdx < 0 ? list.length : judgeIdx, 0, agent);
+  }
+  return { agents: list, agent, created: existingIdx < 0 };
+}
+function removeCustomAgent(agents, id){
+  return (Array.isArray(agents) ? agents : []).filter(a => !(a && !a.builtin && a.id === id));
+}
+function setCustomAgentEnabled(agents, id, enabled){
+  return (Array.isArray(agents) ? agents : []).map(a =>
+    a && !a.builtin && a.id === id ? { ...a, enabled: enabled !== false } : a);
+}
+/* Move a custom agent one step among the custom agents (its run order). */
+function moveCustomAgent(agents, id, direction){
+  const list = Array.isArray(agents) ? agents.slice() : [];
+  const customIdx = list.map((a, i) => (a && !a.builtin ? i : -1)).filter(i => i >= 0);
+  const pos = customIdx.findIndex(i => list[i].id === id);
+  const swapPos = pos + (direction < 0 ? -1 : 1);
+  if (pos < 0 || swapPos < 0 || swapPos >= customIdx.length) return list;
+  const a = customIdx[pos], b = customIdx[swapPos];
+  [list[a], list[b]] = [list[b], list[a]];
+  return list;
+}
+/* Bring back custom agents that are missing (e.g. from project memory)
+   without overwriting ones the user has edited since. */
+function mergeCustomAgents(agents, incoming){
+  let list = Array.isArray(agents) ? agents.slice() : [];
+  const present = new Set(list.map(a => a && a.id));
+  cleanCustomAgentList(incoming, 100).forEach(cleaned => {
+    if (present.has(cleaned.id)) return;
+    const result = upsertCustomAgent(list, cleaned);
+    list = result.agents;
+    if (result.agent) present.add(result.agent.id);
+  });
+  return list;
+}
+/* Run order: builtins in their fixed order, then enabled custom agents in
+   crew order, then Judge last so everything is gated. */
+function buildRunOrder(agents){
+  const list = Array.isArray(agents) ? agents : [];
+  const byId = (id) => list.find(a => a && a.id === id);
+  const customs = list.filter(a => a && !a.builtin && a.enabled !== false);
+  return [byId("boss"), byId("vision"), byId("lens"), byId("cut"), byId("memory"), ...customs, byId("judge")].filter(Boolean);
+}
+/* Demo document for a custom agent: canned, specific to its role and system
+   prompt, and produced locally — demo mode makes zero network requests. */
+function demoCustomAgentDocument(agent, idea, prior){
+  const a = agent && typeof agent === "object" ? agent : {};
+  const name = cleanString(a.name, 80) || "Custom Agent";
+  const role = cleanString(a.role, 200) || cleanString(a.job, 200) || "Custom crew role";
+  const prompt = cleanString(a.systemPrompt, 4000) || cleanString(a.rules, 4000);
+  const short = String(idea || "").length > 90 ? String(idea).slice(0, 90) + "…" : String(idea || "");
+  const priorTitles = (Array.isArray(prior) ? prior : [])
+    .map(d => cleanString(d && d.title, 120)).filter(Boolean);
+  const lines = [
+    `${name.toUpperCase()} DOCUMENT (Demo sample)`,
+    `Role: ${role}. Badge: ${normalizeAgentLabel(a.label, name)}.`,
+    `Film: ${short}`,
+    prompt ? `System prompt applied: ${prompt.length > 220 ? prompt.slice(0, 220) + "…" : prompt}` : "System prompt applied: default custom-agent rules.",
+    priorTitles.length
+      ? `Documents gated before mine: ${priorTitles.join(", ")}. Nothing locked there is changed by this document.`
+      : "No prior documents were handed over; this section stands alone for Judge.",
+    "Plan: work shot by shot against the locked list (9 shots, 39s in this demo), one specific decision per shot with exact numbers, no vague claims.",
+    "Checks: stays inside Boss's budget and attempts target; respects Lens's framing/light locks, Cut's timings and caption-safe space, and Memory's identity/light/motion locks.",
+    "Risks named: anything likely to corrupt detail or break continuity is flagged with the shot numbers it touches, plus a safer alternative or planned spare.",
+    `Handoff: ${name}'s section is complete and specific, ready for Judge to gate. In live mode this document is written by your chosen model using the system prompt above.`
+  ];
+  if (a.id === SAMPLE_CUSTOM_AGENT.id) lines.splice(5, 0,
+    "Sound cues (sample): hook sting at 0:00 under the caption, natural sound rises Shot 3, music shift at Shot 6, quiet room tone Shot 8, payoff resolve Shot 9; dialogue always on top, music ducked -12 dB under voice, 0.3s crossfades at every join, final mix -14 LUFS.");
+  return lines.join("\n");
 }
 function buildStudioSetupExport(input){
   const src = input && typeof input === "object" ? input : {};
   const allAgents = Array.isArray(src.agents) ? src.agents : [];
-  const usedIds = new Set();
+  const usedIds = new Set(BUILTIN_AGENT_IDS);
   return {
     schema: SETUP_SCHEMA,
     version: SETUP_VERSION,
@@ -255,11 +435,11 @@ function validateStudioSetupImport(data){
     errors.push("customAgents must be a list.");
   } else if (Array.isArray(data.customAgents)) {
     if (data.customAgents.length > 100) errors.push("Too many custom agents (max 100 per import).");
-    const usedIds = new Set();
+    const usedIds = new Set(BUILTIN_AGENT_IDS);
     data.customAgents.slice(0, 100).forEach((raw, i) => {
       const cleaned = cleanCustomAgent(raw, i, usedIds);
       if (cleaned) customAgents.push(cleaned);
-      else errors.push(`Custom agent ${i + 1} needs at least a name and a job.`);
+      else errors.push(`Custom agent ${i + 1} needs at least a name and a role.`);
     });
   }
   const setup = {
@@ -331,6 +511,10 @@ function cleanProjectMemoryFields(src){
     idea: cleanString(src.idea, PROJECT_MEMORY_CAPS.idea),
     runId: cleanString(src.runId, 80),
     conversation, documents,
+    /* Custom agents ride in project memory so restore can bring back any
+       that are missing from settings. cleanCustomAgentList picks only known
+       fields, so no API key or secret can be stored here. */
+    customAgents: cleanCustomAgentList(src.customAgents, 100),
     verdict: parseVerdict(documents, src.verdict)
   };
 }
@@ -351,7 +535,7 @@ function validateProjectMemory(data){
      only the known fields below are picked into the cleaned copy. */
   const cleaned = { schema: PROJECT_MEMORY_SCHEMA, version: PROJECT_MEMORY_VERSION,
     savedAt: new Date(savedAtRaw).toISOString(), ...cleanProjectMemoryFields(data) };
-  if (!cleaned.idea && !cleaned.conversation.length && !cleaned.documents.length) return null;
+  if (!cleaned.idea && !cleaned.conversation.length && !cleaned.documents.length && !cleaned.customAgents.length) return null;
   return cleaned;
 }
 /* EXPORT-IMPORT PURE END */
@@ -374,7 +558,7 @@ function saveSettings(){
     key: els.apiKeyInput.value.trim(),
     model: els.modelInput.value.trim(),
     endpoint: els.endpointInput.value.trim(),
-    customAgents: agents.filter(a => !a.builtin).map(({id,name,job,rules,thinking,avatar}) => ({id,name,job,rules,thinking,avatar})),
+    customAgents: cleanCustomAgentList(agents.filter(a => !a.builtin), 1000),
     thinking: Object.fromEntries(agents.map(a => [a.id, a.thinking]))
   };
   localStorage.setItem("studioChatSettings", JSON.stringify(s));
@@ -398,13 +582,28 @@ function onProviderChange(){
 }
 
 /* ---------- crew rendering + animation states ---------- */
+/* Custom agents get a coloured text badge (label), never an emoji icon. */
+function agentBadgeHtml(a){
+  if (a.builtin) return `<span class="avatar">${esc(a.avatar || "")}</span>`;
+  const color = normalizeAgentColor(a.color);
+  return `<span class="agent-badge" style="background:${esc(color)}" aria-hidden="true">${esc(normalizeAgentLabel(a.label, a.name))}</span>`;
+}
+function agentMarkText(a){
+  return a && a.builtin ? (a.avatar || "") : `[${normalizeAgentLabel(a && a.label, a && a.name)}]`;
+}
+function guardCrewEdit(){
+  if (!running) return false;
+  chat("Boss", "Stop the production before adding, editing or removing custom agents.");
+  return true;
+}
 function renderCrew(){
   els.crew.innerHTML = agents.map(a => `
-    <div class="agent" id="agent-${esc(a.id)}">
+    <div class="agent${a.builtin ? "" : " custom"}${!a.builtin && a.enabled === false ? " paused" : ""}" id="agent-${esc(a.id)}"${a.builtin ? "" : ` style="--agent-color:${esc(normalizeAgentColor(a.color))}"`}>
       <div class="stamp" id="stamp-${esc(a.id)}"></div>
-      <span class="avatar">${esc(a.avatar || "🤖")}</span>
+      ${agentBadgeHtml(a)}
       <div class="name">${esc(a.name)}</div>
       <div class="job">${esc(a.job)}</div>
+      ${a.builtin ? "" : `<div class="custom-tag">Custom agent · ${a.enabled === false ? "paused (not in run)" : "in run, before Judge"}</div>`}
       <div class="typing-bar"><i></i></div>
       <div class="state" id="state-${esc(a.id)}">Waiting</div>
       <div class="agent-stars" id="stars-${esc(a.id)}">${esc(agentStarsText(a.id))}</div>
@@ -413,16 +612,88 @@ function renderCrew(){
           ${Object.entries(THINKING).map(([v,t]) => `<option value="${v}" ${a.thinking===v?"selected":""}>${t.label}</option>`).join("")}
         </select>
       </label>
-      ${a.builtin ? "" : `<div><button data-remove="${esc(a.id)}" style="margin-top:8px;padding:4px 10px;font-size:12px">Remove</button></div>`}
+      ${a.builtin ? "" : `<div class="agent-actions"><button data-edit="${esc(a.id)}">Edit</button><button data-remove="${esc(a.id)}">Remove</button></div>`}
     </div>`).join("");
   document.querySelectorAll(".thinkingSelect").forEach(sel => sel.addEventListener("change", () => {
     const a = agents.find(x => x.id === sel.dataset.agent);
     if (a) { a.thinking = sel.value; saveSettings(); feed(`<b>${esc(a.name)}</b> thinking level set to <b>${THINKING[a.thinking].label}</b>.`); }
   }));
-  document.querySelectorAll("[data-remove]").forEach(btn => btn.addEventListener("click", () => {
-    agents = agents.filter(a => a.id !== btn.dataset.remove);
-    renderCrew(); saveSettings();
+  document.querySelectorAll("[data-edit]").forEach(btn => btn.addEventListener("click", () => startEditCustomAgent(btn.dataset.edit)));
+  document.querySelectorAll("[data-remove]").forEach(btn => btn.addEventListener("click", () => removeCustomAgentById(btn.dataset.remove)));
+  renderCustomAgentList();
+  renderStars();
+}
+function renderCustomAgentList(){
+  if (!els.customAgentList) return;
+  const customs = agents.filter(a => !a.builtin);
+  els.customAgentStatus.textContent = customs.length
+    ? `${customs.length} custom agent(s) in your crew, ${customs.filter(a => a.enabled !== false).length} included in the run (after Memory, before Judge, in the order below). Stored only in this browser.`
+    : "No custom agents yet. Add one above, or load the sample Sound agent and run Demo mode to see its sample document.";
+  els.customAgentList.innerHTML = customs.map((a, i) => `
+    <div class="custom-agent-row${a.enabled === false ? " paused" : ""}" style="--agent-color:${esc(normalizeAgentColor(a.color))}">
+      <span class="agent-badge small" style="background:${esc(normalizeAgentColor(a.color))}" aria-hidden="true">${esc(normalizeAgentLabel(a.label, a.name))}</span>
+      <span class="custom-agent-main"><strong>${esc(a.name)}</strong><span>${esc(a.role || a.job)} · ${THINKING[a.thinking].label} thinking</span></span>
+      <label class="check-label inline"><input type="checkbox" data-custom-enabled="${esc(a.id)}" ${a.enabled === false ? "" : "checked"}> In run</label>
+      <span class="custom-agent-btns">
+        <button data-custom-up="${esc(a.id)}" ${i === 0 ? "disabled" : ""} aria-label="Move ${esc(a.name)} earlier">Move up</button>
+        <button data-custom-down="${esc(a.id)}" ${i === customs.length - 1 ? "disabled" : ""} aria-label="Move ${esc(a.name)} later">Move down</button>
+        <button data-custom-edit="${esc(a.id)}">Edit</button>
+        <button data-custom-remove="${esc(a.id)}">Remove</button>
+      </span>
+    </div>`).join("");
+  els.customAgentList.querySelectorAll("[data-custom-enabled]").forEach(box => box.addEventListener("change", () => {
+    if (guardCrewEdit()) { renderCustomAgentList(); return; }
+    agents = setCustomAgentEnabled(agents, box.dataset.customEnabled, box.checked);
+    const a = agents.find(x => x.id === box.dataset.customEnabled);
+    renderCrew(); renderCosts(); saveSettings();
+    if (a) feed(`<b>${esc(a.name)}</b> ${a.enabled === false ? "paused — kept in the crew, left out of the run" : "included in the run, after Memory and before Judge"}.`);
   }));
+  els.customAgentList.querySelectorAll("[data-custom-up]").forEach(btn => btn.addEventListener("click", () => moveCustomAgentById(btn.dataset.customUp, -1)));
+  els.customAgentList.querySelectorAll("[data-custom-down]").forEach(btn => btn.addEventListener("click", () => moveCustomAgentById(btn.dataset.customDown, 1)));
+  els.customAgentList.querySelectorAll("[data-custom-edit]").forEach(btn => btn.addEventListener("click", () => startEditCustomAgent(btn.dataset.customEdit)));
+  els.customAgentList.querySelectorAll("[data-custom-remove]").forEach(btn => btn.addEventListener("click", () => removeCustomAgentById(btn.dataset.customRemove)));
+}
+function moveCustomAgentById(id, direction){
+  if (guardCrewEdit()) return;
+  agents = moveCustomAgent(agents, id, direction);
+  renderCrew(); renderCosts(); saveSettings();
+  const order = buildRunOrder(agents).map(a => a.name).join(" → ");
+  feed(`Custom agent order updated. Run order: <b>${esc(order)}</b>.`);
+}
+function removeCustomAgentById(id){
+  if (guardCrewEdit()) return;
+  const a = agents.find(x => x.id === id && !x.builtin);
+  if (!a) return;
+  agents = removeCustomAgent(agents, id);
+  if (editingCustomAgentId === id) resetCustomAgentForm();
+  renderCrew(); renderCosts(); saveSettings();
+  feed(`<b>${esc(a.name)}</b> removed from the crew. Crew size: <b>${agents.length}</b>. Documents already written stay in the window and project memory.`);
+}
+function startEditCustomAgent(id){
+  if (guardCrewEdit()) return;
+  const a = agents.find(x => x.id === id && !x.builtin);
+  if (!a) return;
+  editingCustomAgentId = a.id;
+  els.newAgentName.value = a.name;
+  els.newAgentRole.value = a.role || a.job;
+  els.newAgentPrompt.value = a.systemPrompt || a.rules || "";
+  els.newAgentLabel.value = normalizeAgentLabel(a.label, a.name);
+  els.newAgentColor.value = normalizeAgentColor(a.color);
+  els.newAgentThinking.value = a.thinking;
+  els.newAgentEnabled.checked = a.enabled !== false;
+  els.addAgentBtn.textContent = "Save changes";
+  els.cancelEditAgentBtn.hidden = false;
+  if (els.customAgentsPanel) els.customAgentsPanel.open = true;
+  els.newAgentName.focus();
+  els.customAgentStatus.textContent = `Editing ${a.name} — change name, role, system prompt, label, colour, thinking or run inclusion, then Save changes. Its place in the run order is kept.`;
+}
+function resetCustomAgentForm(){
+  editingCustomAgentId = null;
+  els.newAgentName.value = ""; els.newAgentRole.value = ""; els.newAgentPrompt.value = "";
+  els.newAgentLabel.value = ""; els.newAgentColor.value = CUSTOM_AGENT_COLORS[agents.filter(a => !a.builtin).length % CUSTOM_AGENT_COLORS.length];
+  els.newAgentThinking.value = "medium"; els.newAgentEnabled.checked = true;
+  els.addAgentBtn.textContent = "Add to crew";
+  els.cancelEditAgentBtn.hidden = true;
 }
 function setAgentState(agent, state, text){
   const card = $("agent-" + agent.id), label = $("state-" + agent.id);
@@ -466,7 +737,7 @@ function openDocument(agent, title){
   if (documents.length === 0) els.docWindow.innerHTML = "";
   const wrap = document.createElement("div");
   wrap.className = "doc";
-  wrap.innerHTML = `<h4>${esc(agent.avatar || "🤖")} ${esc(agent.name)} — ${esc(title)}</h4><pre class="cursor"></pre><div class="star-row" data-doc-index="${documents.length}"></div>`;
+  wrap.innerHTML = `<h4>${esc(agentMarkText(agent))} ${esc(agent.name)} — ${esc(title)}</h4><pre class="cursor"></pre><div class="star-row" data-doc-index="${documents.length}"></div>`;
   els.docWindow.appendChild(wrap);
   const pre = wrap.querySelector("pre");
   const doc = { agentId: agent.id, agent: agent.name, title, text: "", stars: null };
@@ -477,6 +748,7 @@ function openDocument(agent, title){
       doc.text += chunk;
       pre.textContent = doc.text;
       els.docWindow.scrollTop = els.docWindow.scrollHeight;
+      renderStoryboard();
     },
     close(){ pre.classList.remove("cursor"); }
   };
@@ -527,7 +799,7 @@ function renderCosts(){
     const t = usageEntryTokens(entry);
     const cost = usageEntryCost(entry, prices);
     totalCost += cost; totalInput += t.input; totalOutput += t.output;
-    return `<div class="cost-line"><span>${esc(a.avatar || "🤖")} ${esc(a.name)} · ${THINKING[a.thinking].label}</span><span>~${t.input.toLocaleString()} in · ~${t.output.toLocaleString()} out tok · $${cost.toFixed(4)}</span></div>`;
+    return `<div class="cost-line"><span>${esc(agentMarkText(a))} ${esc(a.name)} · ${THINKING[a.thinking].label}${!a.builtin && a.enabled === false ? " · paused" : ""}</span><span>~${t.input.toLocaleString()} in · ~${t.output.toLocaleString()} out tok · $${cost.toFixed(4)}</span></div>`;
   }).join("");
   els.costTotal.textContent = "$" + totalCost.toFixed(4) + (isDemo() ? " (demo — free)" : "");
   els.tokenTotal.textContent =
@@ -602,6 +874,23 @@ function awardStars(doc, rating){
   feed(`<b>${esc(doc.agent)}</b> awarded <b>${stars}★</b> for ${esc(doc.title)} — now ${t ? `${formatStarAverage(t.average)}/5 average, ${t.total}★ total` : ""}. Stars stay in this browser.`);
 }
 
+
+/* ---------- live preview storyboard ---------- */
+function renderStoryboard(){
+  if (!els.storyboard) return;
+  const { cards, totalDuration } = parseStoryboard(documents);
+  els.storyboardSummary.textContent = cards.length
+    ? cards.length + " shot(s)" + (totalDuration !== null ? " · " + formatClock(totalDuration) + " total" : " · timing incomplete") + " — built live from the crew documents below, no network, no key."
+    : "Shot cards appear here live as Vision and Lens write their documents.";
+  els.storyboard.innerHTML = cards.map(c => `
+    <article class="shot-card" tabindex="0" aria-label="Shot ${c.number}: ${esc(c.label)}">
+      <div class="shot-frame"><span class="shot-number">${c.number}</span><span class="shot-time">${c.start !== null ? formatClock(c.start) + "–" + formatClock(c.end) : (c.duration !== null ? c.duration + "s" : "untimed")}</span></div>
+      <div class="shot-label">${esc(c.label)}</div>
+      <p>${esc(c.text)}</p>
+      <div class="shot-sources">${esc(c.sources.join(" + "))}</div>
+    </article>`).join("");
+}
+
 /* ---------- demo mode: canned crew, zero network ---------- */
 function demoDocument(agent, idea, prior){
   const short = idea.length > 90 ? idea.slice(0, 90) + "…" : idea;
@@ -671,16 +960,14 @@ function demoDocument(agent, idea, prior){
     "[PASS] Lens specified all 9 locked shots, one move each, caption-safe framing, light direction locked Shots 2/6.",
     "[PASS] Cut timeline totals 39s, captions timed to voice, exports exact (1080x1920, 30fps, -14 LUFS).",
     "[PASS] Memory locked identity, light, geography and motion handoffs; risks named with shot numbers.",
+    ...((Array.isArray(prior) ? prior : []).filter(d => !BUILTIN_AGENT_IDS.includes(d.agentId))
+      .map(d => `[PASS] Custom agent document gated: ${d.agent} — ${d.title}, specific and inside the locks.`)),
     "[FAIL] Shot 4 prop handling is a known corruption risk — add a planned spare or pre-place the prop.",
     "VERDICT: PASS with one required fix — Shot 4 spare planned before generation. Nobody generates until that line is added."
   ].join("\n");
-  return [
-    `${agent.name.toUpperCase()} DOCUMENT (Demo)`,
-    `Job: ${agent.job}`,
-    `Rules applied: ${agent.rules || "Follow the plan, produce a document, hand it to Judge."}`,
-    `For this film (${short}), my section is complete, specific, and ready for Judge to gate.`,
-    "Known risks named, nothing vague, no unchecked claims."
-  ].join("\n");
+  /* Custom agents: sample document built locally from their role + system
+     prompt — demo mode still makes zero network requests. */
+  return demoCustomAgentDocument(agent, idea, prior);
 }
 async function runDemoAgent(agent, idea, prior, doc){
   const text = demoDocument(agent, idea, prior);
@@ -696,7 +983,7 @@ async function runDemoAgent(agent, idea, prior, doc){
 
 /* ---------- live providers (streaming where supported) ---------- */
 function systemPrompt(agent){
-  return `${agent.rules}\n\nThinking level: ${THINKING[agent.thinking].label}. ${THINKING[agent.thinking].instruction}\n\nStudio rules: documents, not theatre. Produce ONE clear document. Be specific with numbers. English only. Universal — works for any film, genre, model, user.`;
+  return `${agent.systemPrompt || agent.rules}\n\nThinking level: ${THINKING[agent.thinking].label}. ${THINKING[agent.thinking].instruction}\n\nStudio rules: documents, not theatre. Produce ONE clear document. Be specific with numbers. English only. Universal — works for any film, genre, model, user.`;
 }
 function userPrompt(agent, idea, prior){
   const priorText = prior.length
@@ -819,11 +1106,12 @@ function projectMemoryStatusText(memory){
   if (!memory) return "No project memory saved in this browser yet. Run a production and the last project is saved here automatically.";
   const when = new Date(memory.savedAt).toLocaleString();
   const verdict = memory.verdict ? ` · Judge verdict: ${memory.verdict}` : "";
-  return `Last project saved ${when} · ${memory.documents.length} document(s) · ${memory.conversation.length} chat message(s)${verdict}. Restored automatically on load.`;
+  const customs = memory.customAgents && memory.customAgents.length ? ` · ${memory.customAgents.length} custom agent(s)` : "";
+  return `Last project saved ${when} · ${memory.documents.length} document(s) · ${memory.conversation.length} chat message(s)${customs}${verdict}. Restored automatically on load.`;
 }
 function saveProjectMemory(idea){
   try {
-    const memory = buildProjectMemory({ idea: idea || els.ideaInput.value, runId: currentRunId, conversation, documents });
+    const memory = buildProjectMemory({ idea: idea || els.ideaInput.value, runId: currentRunId, conversation, documents, customAgents: agents.filter(a => !a.builtin) });
     if (!memory.idea && !memory.documents.length) return;
     localStorage.setItem(PROJECT_MEMORY_KEY, JSON.stringify(memory));
     els.projectMemoryStatus.textContent = projectMemoryStatusText(memory);
@@ -840,6 +1128,12 @@ function restoreProjectMemory(){
     return false;
   }
   els.ideaInput.value = memory.idea;
+  /* Custom agents from project memory: bring back any missing from settings
+     (e.g. settings were cleared), never overwrite ones edited since. */
+  const beforeCustoms = agents.filter(a => !a.builtin).length;
+  agents = mergeCustomAgents(agents, memory.customAgents || []);
+  const restoredCustoms = agents.filter(a => !a.builtin).length - beforeCustoms;
+  if (restoredCustoms > 0) { renderCrew(); renderCosts(); saveSettings(); }
   conversation = memory.conversation.slice();
   els.chatLog.innerHTML = "";
   conversation.forEach(m => renderChatMessage(m.who, m.text, m.who === "You"));
@@ -852,22 +1146,19 @@ function restoreProjectMemory(){
     const agent = agents.find(a => a.id === d.agentId) || agents.find(a => a.name === d.agent);
     const wrap = document.createElement("div");
     wrap.className = "doc";
-    wrap.innerHTML = `<h4>${esc((agent && agent.avatar) || "🤖")} ${esc(d.agent)} — ${esc(d.title)}</h4><pre></pre><div class="star-row" data-doc-index="${i}"></div>`;
+    wrap.innerHTML = `<h4>${esc(agent ? agentMarkText(agent) : "[AGT]")} ${esc(d.agent)} — ${esc(d.title)}</h4><pre></pre><div class="star-row" data-doc-index="${i}"></div>`;
     wrap.querySelector("pre").textContent = d.text;
     els.docWindow.appendChild(wrap);
     renderStarRow(wrap.querySelector(".star-row"), d);
   });
   els.projectMemoryStatus.textContent = projectMemoryStatusText(memory);
-  feed(`<b>Project memory restored</b> — last project from ${esc(new Date(memory.savedAt).toLocaleString())}, ${memory.documents.length} document(s)${memory.verdict ? `, Judge verdict <b>${esc(memory.verdict)}</b>` : ""}. Saved only in this browser; no API key is stored in project memory.`);
+  renderStoryboard();
+  feed(`<b>Project memory restored</b> — last project from ${esc(new Date(memory.savedAt).toLocaleString())}, ${memory.documents.length} document(s)${restoredCustoms > 0 ? `, ${restoredCustoms} custom agent(s) brought back` : ""}${memory.verdict ? `, Judge verdict <b>${esc(memory.verdict)}</b>` : ""}. Saved only in this browser; no API key is stored in project memory.`);
   return true;
 }
 
 /* ---------- production flow: Boss -> Vision -> Lens -> Cut -> Memory -> customs -> Judge ---------- */
-function sequence(){
-  const byId = (id) => agents.find(a => a.id === id);
-  const customs = agents.filter(a => !a.builtin);
-  return [byId("boss"), byId("vision"), byId("lens"), byId("cut"), byId("memory"), ...customs, byId("judge")].filter(Boolean);
-}
+function sequence(){ return buildRunOrder(agents); }
 async function runProduction(){
   const idea = els.ideaInput.value.trim();
   if (!idea) { chat("Boss", "Give me a film idea first — one or two lines is enough."); els.ideaInput.focus(); return; }
@@ -878,7 +1169,7 @@ async function runProduction(){
   currentIdea = idea;
   currentRunId = "run-" + Date.now().toString(36) + "-" + Math.floor(Math.random() * 1e6).toString(36);
   starsUnlocked = false;
-  documents = []; els.docWindow.innerHTML = ""; els.activityFeed.innerHTML = "";
+  documents = []; els.docWindow.innerHTML = ""; renderStoryboard(); els.activityFeed.innerHTML = "";
   agents.forEach(a => { setAgentState(a, "", "Waiting"); const s = $("stamp-" + a.id); if (s) s.className = "stamp"; });
   renderCosts();
   chat("You", idea, true);
@@ -937,20 +1228,15 @@ async function runProduction(){
   }
 }
 
-/* ---------- add agent: infinite crew ---------- */
+/* ---------- custom agents: add / edit / remove, infinite crew ---------- */
 function insertCustomAgent(data, announce){
-  const agent = {
-    id: data.id || ("custom-" + Date.now() + "-" + Math.floor(Math.random() * 1e6)),
-    name: data.name, job: data.job, avatar: data.avatar || "🤖",
-    thinking: THINKING[data.thinking] ? data.thinking : "medium",
-    builtin: false,
-    rules: data.rules || `You are ${data.name}. Job: ${data.job}. Produce one clear document the next role can gate.`,
-    task: `Write your document for this film as ${data.name} (${data.job}). Use the prior documents, stay inside Boss's budget, Vision's locked shot list, Lens's camera spec, Cut's edit plan and Memory's continuity locks, name risks, and make it ready for Judge to gate.`
-  };
-  const judgeIdx = agents.findIndex(a => a.id === "judge");
-  agents.splice(judgeIdx < 0 ? agents.length : judgeIdx, 0, agent);
-  if (announce) feed(`<b>${esc(agent.name)}</b> joined the crew (${esc(agent.job)}). Crew size: <b>${agents.length}</b> — no limit.`);
-  return agent;
+  const raw = { ...(data || {}) };
+  if (!raw.id) raw.id = "custom-" + Date.now().toString(36) + "-" + Math.floor(Math.random() * 1e6).toString(36);
+  const result = upsertCustomAgent(agents, raw);
+  if (!result.agent) return null;
+  agents = result.agents;
+  if (announce) feed(`<b>${esc(result.agent.name)}</b> [${esc(result.agent.label)}] ${result.created ? "joined" : "updated in"} the crew (${esc(result.agent.role)}). Crew size: <b>${agents.length}</b> — no limit. ${result.agent.enabled === false ? "Paused: not in the run until you tick In run." : "Runs after Memory, before Judge."}`);
+  return result.agent;
 }
 
 /* ---------- wiring ---------- */
@@ -998,11 +1284,35 @@ els.clearStarsBtn.addEventListener("click", () => {
 els.runBtn.addEventListener("click", runProduction);
 els.stopBtn.addEventListener("click", () => { running = false; if (abortController) abortController.abort(); });
 els.addAgentBtn.addEventListener("click", () => {
-  const name = els.newAgentName.value.trim(), job = els.newAgentJob.value.trim();
-  if (!name || !job) { chat("Boss", "New agent needs at least a name and a job."); return; }
-  insertCustomAgent({ name, job, rules: els.newAgentRules.value.trim(), thinking: els.newAgentThinking.value }, true);
-  els.newAgentName.value = ""; els.newAgentJob.value = ""; els.newAgentRules.value = "";
+  if (guardCrewEdit()) return;
+  const name = els.newAgentName.value.trim(), role = els.newAgentRole.value.trim();
+  if (!name || !role) { chat("Boss", "Custom agent needs at least a name and a role."); return; }
+  const wasEditing = Boolean(editingCustomAgentId);
+  const agent = insertCustomAgent({
+    id: editingCustomAgentId || undefined,
+    name, role,
+    systemPrompt: els.newAgentPrompt.value.trim(),
+    label: els.newAgentLabel.value.trim(),
+    color: els.newAgentColor.value,
+    thinking: els.newAgentThinking.value,
+    enabled: els.newAgentEnabled.checked
+  }, true);
+  if (!agent) { chat("Boss", "That custom agent could not be saved — check the name and role."); return; }
+  resetCustomAgentForm();
   renderCrew(); renderCosts(); saveSettings();
+  if (wasEditing) els.customAgentStatus.textContent = `${agent.name} saved. Run order: ${buildRunOrder(agents).map(a => a.name).join(" → ")}.`;
+});
+els.cancelEditAgentBtn.addEventListener("click", () => {
+  resetCustomAgentForm();
+  renderCustomAgentList();
+});
+els.loadSampleAgentBtn.addEventListener("click", () => {
+  if (guardCrewEdit()) return;
+  const existing = agents.find(a => a.id === SAMPLE_CUSTOM_AGENT.id);
+  if (existing) { startEditCustomAgent(existing.id); return; }
+  const agent = insertCustomAgent({ ...SAMPLE_CUSTOM_AGENT }, true);
+  renderCrew(); renderCosts(); saveSettings();
+  if (agent) feed("<b>Sample agent ready</b> — run a production in Demo mode (no key) to see Sound's sample document, zero network requests. Edit or remove it any time.");
 });
 els.copyDocsBtn.addEventListener("click", async () => {
   const text = documents.map(d => `## ${d.agent} — ${d.title}${d.stars ? ` — ${starGlyphs(d.stars)} (${d.stars}/5)` : ""}\n\n${d.text}`).join("\n\n");
@@ -1065,6 +1375,7 @@ els.importSetupInput.addEventListener("change", async () => {
   els.endpointInput.hidden = !custom;
   els.endpointLabel.hidden = !custom;
   /* els.apiKeyInput is deliberately untouched: import never sets or clears a key. */
+  resetCustomAgentForm();
   renderCrew(); renderCosts(); saveSettings();
   const notes = [];
   if (result.strippedSecretFields.length)
@@ -1085,7 +1396,8 @@ if (els.providerSelect.value === "custom") { els.endpointInput.hidden = false; e
 renderCrew();
 renderCosts();
 renderStars();
+renderStoryboard();
 updateModeBadge();
 const restoredProject = restoreProjectMemory();
 if (!restoredProject) chat("Boss", "Welcome to the studio. Give me a film idea: I greenlight it, Vision locks the shot list, Lens specs camera and light, Cut plans the edit, Memory locks continuity, and Judge gates the pack. No API key? Demo mode runs the full crew free.");
-feed("<b>Crew ready:</b> Boss → Vision → Lens → Cut → Memory → Judge. Add unlimited custom agents from the left panel — they work after Memory, before Judge.");
+feed(`<b>Crew ready:</b> ${esc(buildRunOrder(agents).map(a => a.name).join(" → "))}. Add, edit or remove unlimited custom agents from the left panel — enabled ones work after Memory, before Judge; load the sample Sound agent to see a demo document.`);

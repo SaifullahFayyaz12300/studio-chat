@@ -62,12 +62,13 @@ document window line by line where the provider supports streaming.
   browser. There is no Studio Chat server to receive it.
 - Use **Clear saved key** to remove it from the browser at any time.
 - **Project memory never contains your key.** It holds only the last
-  project's idea, chat and documents, in this browser; secret-looking
-  fields are stripped by construction before anything is stored or
-  restored.
+  project's idea, chat, documents and custom agents, in this browser;
+  secret-looking fields are stripped by construction before anything is
+  stored or restored.
 - **Setup export never contains your key.** Exported JSON holds only
   provider, model, custom endpoint (credentials/query stripped),
-  thinking levels and custom agents. Importing a setup never overwrites
+  thinking levels and custom agents (name, role, system prompt, text
+  label, colour, thinking level, run inclusion). Importing a setup never overwrites
   or clears the key saved in your browser, and secret-looking fields in
   an imported file are stripped and ignored.
 - Never paste your key into chat, screenshots, or issues. Anyone with
@@ -106,17 +107,27 @@ document window line by line where the provider supports streaming.
   the estimated cost, and use **Reset meter** to start counting from
   zero. Demo mode shows the same estimates while staying free and
   making zero network requests.
-- **Infinite agents** — add unlimited custom agents (name, job, rules,
-  thinking level). They join the sequence after Memory and before
-  Judge, so everything still gets gated. No hard limit; more agents simply cost more API
-  usage, shown on the meter.
+- **Custom agents (infinite crew)** — add, edit and remove unlimited
+  custom agents: name, role, system prompt, a short emoji-free text
+  label badge with your chosen colour, thinking level, and whether the
+  agent is included in the run. Enabled custom agents join the sequence
+  after Memory and before Judge (Move up/down sets their order; pause
+  one to keep it in the crew but out of a run), so everything still
+  gets gated. Editing keeps the agent's place in the order. They are
+  stored only in this browser, travel in the setup export/import
+  (secret fields stripped) and in project memory (restore brings back
+  any missing from settings without overwriting later edits), and in
+  Demo mode each produces a sample document built from its role and
+  system prompt with zero network requests — try **Add sample agent
+  (Sound)**. No hard limit; more agents simply cost more API usage,
+  shown on the meter.
 - **Share / backup studio setup** — export provider, model, endpoint,
   thinking levels and custom agents as JSON, and import it back with
   validation (schema/version checked, custom agents capped and cleaned,
   secret-looking fields stripped). The API key is never exported and
   never touched by import.
 - **Project memory across sessions** — your last project (film idea,
-  chat, documents, and Judge's verdict when present) is saved
+  chat, documents, custom agents, and Judge's verdict when present) is saved
   automatically as each document finishes, in this browser only under a
   separate storage key from your settings, and restored on your next
   visit: idea, chat log and documents come back in place. Sizes are
@@ -148,8 +159,8 @@ document window line by line where the provider supports streaming.
 | Memory | Continuity — identity, light, motion locks | Continuity Lock Sheet |
 | Judge | QC — pass/fail gate, no rubber stamps | QC Gate |
 
-Production order: Boss → Vision → Lens → Cut → Memory → your custom
-agents → Judge. Nobody adds or drops locked shots after Vision; Lens
+Production order: Boss → Vision → Lens → Cut → Memory → your enabled
+custom agents (in your chosen order) → Judge. Nobody adds or drops locked shots after Vision; Lens
 specs them, Cut times them, Memory locks them, Judge gates the pack.
 
 ## Roadmap
@@ -161,7 +172,9 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   (browser-local only) and a reset; Judge reward stars (1-5 per agent
   document after Judge's gate, per-agent totals/averages, browser-local
   project memory, in the Markdown pack but never the setup export).
-- **Next:** live preview storyboard, voice mode.
+- **Done:** live preview storyboard — shot cards (number, timing, label, sources) built live from Vision/Lens documents as they stream, demo included, zero network.
+- **Done:** custom agents — add/edit/remove your own named agents (name, role, system prompt, emoji-free label badge + colour, thinking level, in-run toggle, move up/down order), browser-local only, in setup export/import and project-memory restore, with a sample Sound agent and demo sample documents (zero network).
+- **Next:** voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.
 - **Our own MCP server:** a filmmaking MCP exposing the
