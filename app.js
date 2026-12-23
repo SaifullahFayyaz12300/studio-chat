@@ -44,7 +44,7 @@ let agents = [
 
 const $ = (id) => document.getElementById(id);
 const els = {};
-["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistorySearch","productionHistoryModeFilter","productionHistoryPinnedOnly","clearProductionHistoryFilterBtn","productionHistoryFilterStatus","productionHistoryList","clearProductionHistoryBtn","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
+["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistorySearch","productionHistoryModeFilter","productionHistoryPinnedOnly","clearProductionHistoryFilterBtn","productionHistoryFilterStatus","productionHistoryList","clearProductionHistoryBtn","exportHistoryBackupBtn","importHistoryBackupInput","importHistoryBackupStatus","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
   .forEach(id => els[id] = $(id));
 
 let running = false, abortController = null;
@@ -831,6 +831,134 @@ function buildProductionHistoryStore(entries){
     entries: cleanHistoryList(entries) };
 }
 
+/* History backup export/import: move past productions between browsers
+   as one JSON file. This is a separate, deliberate file — history is
+   still never part of the shareable studio setup export. Entries are
+   cleaned by picking known fields only (cleanHistoryEntry), so an API
+   key or any secret-looking field in the input — at the top level, in
+   an entry, in a document or in a custom agent — is stripped by
+   construction and can never reach the backup file or the history
+   store. Importing merges instead of replacing: existing productions
+   are never deleted by an import (only the usual max-12 cap trims,
+   pinned first), the same production imported twice is a duplicate,
+   not a second copy, and a newer copy of a production updates the
+   older one while a pin on either copy is kept. Import never touches
+   settings, the saved key, project memory or the documents on screen.
+   Export/import are local-only (Blob / file read), so Demo mode still
+   makes zero network requests. */
+const HISTORY_BACKUP_SCHEMA = "studio-chat-production-history-backup";
+const HISTORY_BACKUP_VERSION = 1;
+const HISTORY_BACKUP_MAX_ENTRIES = 100;
+/* Clean + de-duplicate raw backup entries without applying the cap, so
+   merge counts stay honest. Same id twice in one file: the newer copy
+   wins, a pin on either copy is kept. */
+function cleanHistoryBackupEntries(list){
+  const byId = new Map();
+  let invalid = 0, duplicates = 0;
+  (Array.isArray(list) ? list : []).forEach(raw => {
+    const entry = cleanHistoryEntry(raw);
+    if (!entry) { invalid += 1; return; }
+    const existing = byId.get(entry.id);
+    if (!existing) { byId.set(entry.id, entry); return; }
+    duplicates += 1;
+    const newer = entry.updatedAt > existing.updatedAt ? entry : existing;
+    byId.set(entry.id, { ...newer, pinned: existing.pinned || entry.pinned });
+  });
+  return { entries: [...byId.values()], invalid, duplicates };
+}
+function buildProductionHistoryBackup(input){
+  const src = input && typeof input === "object" ? input : {};
+  const rawEntries = Array.isArray(input) ? input
+    : (Array.isArray(src.entries) ? src.entries : []);
+  const entries = cleanHistoryList(rawEntries);
+  return {
+    schema: HISTORY_BACKUP_SCHEMA,
+    version: HISTORY_BACKUP_VERSION,
+    exportedAt: cleanHistoryDate(src.exportedAt) || new Date().toISOString(),
+    entryCount: entries.length,
+    entries
+    /* Deliberately no key/settings fields: src.apiKey etc. never copied. */
+  };
+}
+function productionHistoryBackupFilename(date){
+  const day = cleanHistoryDate(date).slice(0, 10);
+  return `studio-chat-history-backup${day ? "-" + day : ""}.json`;
+}
+function validateProductionHistoryBackup(data){
+  const errors = [], warnings = [];
+  if (!data || typeof data !== "object" || Array.isArray(data))
+    return { ok: false, errors: ["File is not a production history backup object."],
+      warnings, strippedSecretFields: [], entries: [] };
+  const strippedSecretFields = findSecretFields(data);
+  if (data.schema !== HISTORY_BACKUP_SCHEMA)
+    errors.push(`Expected schema "${HISTORY_BACKUP_SCHEMA}".`);
+  if (data.version !== HISTORY_BACKUP_VERSION)
+    errors.push(`Unsupported history backup version: ${String(data.version)}.`);
+  let entries = [];
+  if (!Array.isArray(data.entries)) {
+    errors.push("entries must be a list of past productions.");
+  } else if (data.entries.length > HISTORY_BACKUP_MAX_ENTRIES) {
+    errors.push(`Too many productions in one backup (max ${HISTORY_BACKUP_MAX_ENTRIES}).`);
+  } else {
+    const cleaned = cleanHistoryBackupEntries(data.entries);
+    entries = cleaned.entries;
+    if (cleaned.invalid)
+      warnings.push(`Skipped ${cleaned.invalid} invalid production(s) (missing a real date, idea or documents).`);
+    if (cleaned.duplicates)
+      warnings.push(`Merged ${cleaned.duplicates} duplicate production(s) inside the file.`);
+    if (data.entries.length && !entries.length)
+      errors.push("No valid productions found in that backup.");
+  }
+  return { ok: errors.length === 0, errors, warnings, strippedSecretFields, entries };
+}
+/* Merge validated backup entries into current history. Returns the new
+   capped list plus honest counts: added = new productions still kept
+   after the cap, updated = same production replaced by a newer copy
+   (or newly pinned), duplicates = same production already present and
+   not newer, droppedByCap = merged productions the max-12 cap trimmed
+   (oldest unpinned first, pinned kept ahead). Re-importing the same
+   backup is idempotent: everything counts as duplicates. */
+function mergeProductionHistoryBackup(existing, incoming){
+  const byId = new Map(cleanHistoryList(existing).map(e => [e.id, e]));
+  const newIds = new Set();
+  let updated = 0, duplicates = 0;
+  cleanHistoryBackupEntries(incoming).entries.forEach(entry => {
+    const current = byId.get(entry.id);
+    if (!current) { byId.set(entry.id, entry); newIds.add(entry.id); return; }
+    if (entry.updatedAt > current.updatedAt) {
+      byId.set(entry.id, { ...entry,
+        createdAt: current.createdAt < entry.createdAt ? current.createdAt : entry.createdAt,
+        pinned: current.pinned || entry.pinned });
+      updated += 1;
+    } else if (entry.pinned && !current.pinned) {
+      byId.set(entry.id, { ...current, pinned: true });
+      updated += 1;
+    } else duplicates += 1;
+  });
+  const merged = [...byId.values()];
+  const entries = applyHistoryCap(merged);
+  const keptIds = new Set(entries.map(e => e.id));
+  return {
+    entries,
+    added: [...newIds].filter(id => keptIds.has(id)).length,
+    updated, duplicates,
+    droppedByCap: merged.filter(e => !keptIds.has(e.id)).length,
+    total: entries.length
+  };
+}
+function historyBackupImportStatusText(result, strippedSecretFields){
+  const parts = [`History backup imported: ${result.added} new production(s) added, `
+    + `${result.updated} updated, ${result.duplicates} duplicate(s) skipped`
+    + (result.droppedByCap
+      ? `, ${result.droppedByCap} dropped by the max-${PRODUCTION_HISTORY_CAP} cap (oldest unpinned first, pinned kept)`
+      : "")
+    + `. ${result.total} past production(s) now saved in this browser.`];
+  if (strippedSecretFields && strippedSecretFields.length)
+    parts.push(`Stripped secret-looking field(s), never applied: ${strippedSecretFields.join(", ")}.`);
+  parts.push("Settings, your saved API key, project memory and the documents on screen were not changed.");
+  return parts.join(" ");
+}
+
 /* Search/filter is a view over cleaned history only: it reads fields the
    history cleaner already kept (never a key — none is stored), matches
    every search word (AND), and never mutates, stores or exports anything.
@@ -1562,6 +1690,12 @@ function renderProductionHistory(){
     els.clearProductionHistoryFilterBtn.disabled =
       !historySearchTerms(query).length && cleanHistoryFilterMode(mode) === "all" && !pinnedOnly;
   els.clearProductionHistoryBtn.disabled = running || !productionHistory.length;
+  /* Backup export is read-only, so it works while a production runs;
+     importing merges into history, so it waits until the run stops. */
+  if (els.exportHistoryBackupBtn)
+    els.exportHistoryBackupBtn.disabled = !productionHistory.length;
+  if (els.importHistoryBackupInput)
+    els.importHistoryBackupInput.disabled = running;
   els.productionHistoryList.innerHTML = (visible.length ? visible.map(entry => {
     const idea = entry.idea.length > 160 ? entry.idea.slice(0, 157) + "…" : entry.idea;
     const summary = summarizeHistoryEntry(entry);
@@ -1958,6 +2092,54 @@ els.importSetupInput.addEventListener("change", async () => {
     `Imported ${s.customAgents.length} custom agent(s) for ${PROVIDERS[s.provider].label}. Your saved API key was not changed.` +
     (notes.length ? " " + notes.join(" ") : "");
   feed(`<b>Studio setup imported</b> — ${s.customAgents.length} custom agent(s), ${esc(PROVIDERS[s.provider].label)}. Saved API key untouched.`);
+});
+/* History backup: a separate deliberate file (history is still never in
+   the shareable setup export). Only cleaned history entries are passed
+   in — the API key is never read here — and the builder picks known
+   fields only, so no secret can reach the file. */
+if (els.exportHistoryBackupBtn) els.exportHistoryBackupBtn.addEventListener("click", () => {
+  if (!productionHistory.length) { chat("Boss", "No past productions to back up yet — run a production first."); return; }
+  const backup = buildProductionHistoryBackup({
+    entries: productionHistory, exportedAt: new Date().toISOString() });
+  if (findSecretFields(backup).length) { chat("Boss", "Backup blocked: a secret-looking field slipped in. Nothing was downloaded."); return; }
+  const filename = productionHistoryBackupFilename(backup.exportedAt);
+  downloadText(filename, JSON.stringify(backup, null, 2) + "\n", "application/json");
+  feed(`<b>Production history backup downloaded</b> — ${esc(filename)} (${backup.entryCount} past production(s), pins included). <b>No API key included.</b> Import it in Production history on another browser to bring these productions there; history itself is unchanged.`);
+});
+if (els.importHistoryBackupInput) els.importHistoryBackupInput.addEventListener("change", async () => {
+  const file = els.importHistoryBackupInput.files && els.importHistoryBackupInput.files[0];
+  els.importHistoryBackupInput.value = "";
+  if (!file) return;
+  if (running) { chat("Boss", "Stop the production before importing a history backup."); return; }
+  if (file.size > 5 * 1024 * 1024) { chat("Boss", "History backup file is too large (max 5 MB). Nothing imported."); return; }
+  let result;
+  try {
+    result = validateProductionHistoryBackup(JSON.parse(await file.text()));
+  } catch(e) {
+    chat("Boss", "That file is not valid JSON. Nothing imported.");
+    if (els.importHistoryBackupStatus)
+      els.importHistoryBackupStatus.textContent = "Import failed: that file is not valid JSON. History unchanged.";
+    return;
+  }
+  if (!result.ok) {
+    chat("Boss", "History backup not imported: " + result.errors.join(" "));
+    if (els.importHistoryBackupStatus)
+      els.importHistoryBackupStatus.textContent = "Import failed: " + result.errors.join(" ") + " History unchanged.";
+    return;
+  }
+  /* Merge, never replace: existing productions stay (only the max-12
+     cap trims, pinned first), duplicates are skipped, newer copies
+     update older ones. els.apiKeyInput, settings, project memory and
+     the documents on screen are deliberately untouched. */
+  const merged = mergeProductionHistoryBackup(productionHistory, result.entries);
+  productionHistory = merged.entries;
+  saveProductionHistory();
+  renderProductionHistory();
+  const status = historyBackupImportStatusText(
+    { ...merged, total: productionHistory.length }, result.strippedSecretFields)
+    + (result.warnings.length ? " " + result.warnings.join(" ") : "");
+  if (els.importHistoryBackupStatus) els.importHistoryBackupStatus.textContent = status;
+  feed(`<b>Production history backup imported</b> — ${merged.added} new, ${merged.updated} updated, ${merged.duplicates} duplicate(s) skipped${merged.droppedByCap ? `, ${merged.droppedByCap} dropped by the max-${PRODUCTION_HISTORY_CAP} cap` : ""}. ${productionHistory.length} past production(s) now in this browser. Saved API key untouched.`);
 });
 
 loadSettings();

@@ -124,6 +124,13 @@
       </div>
       <p class="hint" id="productionHistoryFilterStatus" aria-live="polite">Nothing to search yet — past productions will appear here.</p>
       <div id="productionHistoryList" class="history-list"></div>
+      <p class="hint"><strong>Back up / move history:</strong> export all past productions (pins included) as one JSON file and import it in another browser. This is a separate file from the shareable setup export, which still never contains history. <strong>Your API key is never included</strong> — secret-looking fields in an imported backup are stripped and ignored, and importing never overwrites or clears the key saved in this browser. Import <strong>merges</strong>: existing productions stay, duplicates are skipped (importing the same backup twice changes nothing), a newer copy of a production updates the older one and keeps any pin, and only the max-12 cap trims (oldest unpinned first). Settings, project memory and the documents on screen are untouched. Export/import are local-only, so Demo mode still makes zero network requests.</p>
+      <div class="row">
+        <button id="exportHistoryBackupBtn" disabled>Export history backup (.json, no key)</button>
+      </div>
+      <label for="importHistoryBackupInput">Import history backup (.json, merges)</label>
+      <input id="importHistoryBackupInput" type="file" accept="application/json,.json">
+      <p class="hint" id="importHistoryBackupStatus">Import merges the backup into the history above — nothing existing is replaced or deleted except by the max-12 cap. Your saved API key stays untouched.</p>
       <div class="row">
         <button id="clearProductionHistoryBtn" disabled>Clear all history</button>
       </div>

@@ -97,6 +97,16 @@ document window line by line where the provider supports streaming.
   are stripped by construction before anything is stored or restored.
   History — pins included — is deliberately never included in the
   shareable setup export, and importing a setup never touches it.
+- **Production history backup never contains your key.** The separate
+  history backup JSON (export/import in the Production history panel,
+  for moving past productions between browsers) holds only cleaned
+  history entries — idea, date, mode/provider name, conversation,
+  documents, custom agents, verdict, stars and pins; entries are built
+  by picking known fields only, so key/secret/token fields anywhere in
+  the input are stripped by construction, and secret-looking fields in
+  an imported backup are reported, stripped and ignored. Importing a
+  backup never overwrites or clears the key saved in your browser and
+  never touches settings, project memory or the documents on screen.
 
 ## Features in Phase 2
 
@@ -216,6 +226,26 @@ document window line by line where the provider supports streaming.
   by construction. Downloading is a local Blob, so Demo mode still
   makes zero network requests. **Copy all documents** remains for a
   quick clipboard copy.
+- **Production history backup export/import** — **Export history
+  backup (.json, no key)** in the Production history panel saves every
+  past production (pins included) as one validated JSON file
+  (`studio-chat-history-backup-YYYY-MM-DD.json`), and **Import history
+  backup** brings it into another browser. This is a separate,
+  deliberate file: history is still never in the shareable setup
+  export. Import is schema/version checked (max 100 productions per
+  file, 5 MB), invalid entries are skipped with a warning, and it
+  **merges instead of replacing** — existing productions stay,
+  duplicates are skipped so importing the same backup twice changes
+  nothing, a newer copy of a production updates the older one while
+  keeping any pin, and only the max-12 cap trims (oldest unpinned
+  first, pinned kept). The import reports honest counts (new /
+  updated / duplicates skipped / dropped by cap) and any
+  secret-looking fields it stripped. **Your API key is never included
+  and never touched**; settings, project memory and the documents on
+  screen are unchanged, custom agents inside imported productions come
+  back when you Restore one, and export/import are local-only, so Demo
+  mode still makes zero network requests. Export is read-only and
+  works while a production runs; import waits until the run stops.
 - **English only, universal** — any film, genre, model, user.
 
 ## The crew
@@ -253,6 +283,13 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   conversation, documents in order, stars), filename slugified from
   idea + date, API key and endpoint never included by construction,
   demo included with zero network.
+- **Done:** production history backup export/import — all past
+  productions (pins included) as one validated JSON file for moving
+  between browsers, separate from the setup export (which still never
+  contains history); import merges (duplicates skipped, newer copy
+  updates, pins kept, max-12 cap trims oldest unpinned first) with
+  honest counts, secret-looking fields stripped and reported, API key
+  never included or touched, demo included with zero network.
 - **Next:** voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.
