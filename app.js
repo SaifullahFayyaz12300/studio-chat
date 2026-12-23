@@ -57,6 +57,7 @@ let currentIdea = "";
 let productionHistory = []; // cleaned past productions, browser-local (see PRODUCTION_HISTORY_KEY)
 let currentRunMode = ""; // "demo" | "live" for the production on screen, captured at run start
 let currentRunProviderLabel = ""; // display label only, never a key
+let currentRunModel = ""; // model name captured at run start, for the pack; never a key
 let starsUnlocked = false; // true once Judge's document has landed
 let editingCustomAgentId = null; // custom agent loaded into the form, or null when adding
 
@@ -452,29 +453,144 @@ function validateStudioSetupImport(data){
   };
   return { ok: errors.length === 0, errors, warnings, strippedSecretFields, setup };
 }
+/* Production pack: one Markdown file for the production on screen or a
+   saved history production — film idea, date, mode, provider/model and
+   usage summary when present, Judge verdict, conversation, every agent
+   document in production order, and any reward stars. Only the known
+   fields below are ever picked: an API key, secret/token field, endpoint
+   (which could carry credentials) or settings object in the input is
+   ignored by construction, so none of them can reach the downloaded file.
+   Building/downloading a pack is local-only (Blob), so Demo mode still
+   makes zero network requests. */
+function cleanPackLine(value, max){
+  return cleanString(value, max || 200).replace(/\s+/g, " ").trim();
+}
+function cleanPackDate(value){
+  const raw = cleanString(value, 40);
+  return raw && !isNaN(Date.parse(raw)) ? new Date(raw).toISOString() : "";
+}
+/* Filename slug from the idea: accents folded, only a-z0-9 and single
+   hyphens survive, capped so the filename stays short. */
+function slugifyPackIdea(idea){
+  const slug = String(idea == null ? "" : idea)
+    .normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
+    .slice(0, 48).replace(/-+$/g, "");
+  return slug || "production";
+}
+function productionPackFilename(idea, date){
+  const day = cleanPackDate(date).slice(0, 10);
+  return `studio-chat-${slugifyPackIdea(idea)}${day ? "-" + day : ""}.md`;
+}
+/* Usage summary for the pack, from the session meter's per-agent character
+   counts. Only agents with usage are listed; returns null when there is
+   nothing to report. Token counts are the same chars/4 estimates as the
+   meter, and cost is included only when numeric prices are supplied. */
+function buildUsageSummary(usageByAgent, agentsList, prices){
+  const usageMap = usageByAgent && typeof usageByAgent === "object" ? usageByAgent : {};
+  const inputPrice = prices ? parseUsagePrice(prices.input) : null;
+  const outputPrice = prices ? parseUsagePrice(prices.output) : null;
+  const hasPrices = inputPrice !== null && outputPrice !== null;
+  const lines = [];
+  (Array.isArray(agentsList) ? agentsList : []).forEach(a => {
+    if (!a || typeof a.id !== "string") return;
+    const t = usageEntryTokens(usageMap[a.id]);
+    if (!t.total) return;
+    lines.push({ agent: cleanPackLine(a.name, 80) || "Agent",
+      inputTokens: t.input, outputTokens: t.output,
+      cost: hasPrices ? usageEntryCost(usageMap[a.id], { input: inputPrice, output: outputPrice }) : null });
+  });
+  if (!lines.length) return null;
+  return { lines,
+    inputTokens: lines.reduce((sum, l) => sum + l.inputTokens, 0),
+    outputTokens: lines.reduce((sum, l) => sum + l.outputTokens, 0),
+    cost: hasPrices ? lines.reduce((sum, l) => sum + l.cost, 0) : null };
+}
+function cleanPackUsageSummary(raw){
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.lines)) return null;
+  const num = (v) => Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : 0;
+  const lines = raw.lines.slice(0, 100).map(l => ({
+    agent: cleanPackLine(l && l.agent, 80) || "Agent",
+    inputTokens: Math.round(num(l && l.inputTokens)),
+    outputTokens: Math.round(num(l && l.outputTokens)),
+    cost: l && l.cost !== null && l.cost !== undefined && Number.isFinite(Number(l.cost)) && Number(l.cost) >= 0
+      ? Number(l.cost) : null
+  })).filter(l => l.inputTokens + l.outputTokens > 0);
+  if (!lines.length) return null;
+  return { lines,
+    inputTokens: lines.reduce((sum, l) => sum + l.inputTokens, 0),
+    outputTokens: lines.reduce((sum, l) => sum + l.outputTokens, 0),
+    cost: lines.every(l => l.cost !== null) ? lines.reduce((sum, l) => sum + l.cost, 0) : null };
+}
+function formatUsageSummaryMarkdown(rawSummary, note){
+  const summary = cleanPackUsageSummary(rawSummary);
+  if (!summary) return [];
+  const costText = (cost) => cost === null ? "" : ` · $${cost.toFixed(4)} est.`;
+  const lines = ["## Usage summary (estimate)", "",
+    "Estimated tokens (characters ÷ 4 heuristic, same as the in-app meter) — not your provider's bill." +
+    (cleanPackLine(note, 200) ? " " + cleanPackLine(note, 200) : ""), ""];
+  summary.lines.forEach(l => lines.push(
+    `- **${l.agent}**: ~${l.inputTokens.toLocaleString("en-US")} in · ~${l.outputTokens.toLocaleString("en-US")} out tokens${costText(l.cost)}`));
+  lines.push(`- **Total**: ~${summary.inputTokens.toLocaleString("en-US")} in · ~${summary.outputTokens.toLocaleString("en-US")} out = ~${(summary.inputTokens + summary.outputTokens).toLocaleString("en-US")} tokens${costText(summary.cost)}`, "");
+  return lines;
+}
 function buildMarkdownPack(input){
   const src = input && typeof input === "object" ? input : {};
   const conversation = Array.isArray(src.conversation) ? src.conversation : [];
   const docs = Array.isArray(src.documents) ? src.documents : [];
-  const lines = ["# Studio Chat — Conversation + Production Pack", ""];
-  if (src.exportedAt) lines.push(`Exported: ${cleanString(src.exportedAt, 40)}`, "");
+  const idea = cleanString(src.idea, 2000);
+  const date = cleanPackDate(src.date) || cleanPackDate(src.createdAt) || cleanPackDate(src.productionDate);
+  const exportedAt = cleanPackDate(src.exportedAt);
+  const mode = src.mode === "live" ? "live" : src.mode === "demo" ? "demo" : "";
+  const providerLabel = cleanPackLine(src.providerLabel || src.provider, 80);
+  const model = mode === "demo" ? "" : cleanPackLine(src.model, 200);
+  const verdict = parseVerdict(docs.map(d => ({ text: String((d && d.text) || "") })), src.verdict);
+  const lines = ["# Studio Chat — Production Pack", "", "## Film idea", "",
+    idea || "_No film idea recorded._", "", "## Production details", ""];
+  if (date) lines.push(`- **Date:** ${date}`);
+  if (exportedAt) lines.push(`- **Pack downloaded:** ${exportedAt}`);
+  if (mode) lines.push(`- **Mode:** ${mode === "live" ? "Live" : "Demo (simulated locally, zero network requests)"}`);
+  if (providerLabel) lines.push(`- **Provider:** ${providerLabel}`);
+  else if (mode === "demo") lines.push("- **Provider:** none (Demo mode)");
+  if (model) lines.push(`- **Model:** \`${model.replace(/`/g, "")}\``);
+  lines.push(`- **Judge verdict:** ${verdict ? `**${verdict}**` : "not recorded yet"}`);
+  lines.push(`- **Documents:** ${docs.length}` +
+    (docs.length ? ` (${docs.map(d => cleanPackLine(d && d.agent, 80) || "Agent").join(" → ")})` : ""), "");
+  lines.push("## Judge verdict", "",
+    verdict ? `**VERDICT: ${verdict}** — see Judge's QC Gate document below for the full checklist.` +
+      (verdict === "FAIL" ? " Fix the named defects before generating." : "")
+      : "_No Judge verdict yet — Judge has not gated this production._", "");
   lines.push("## Conversation", "");
   if (conversation.length) conversation.forEach(m =>
-    lines.push(`**${cleanString(m && m.who, 80) || "Studio"}:** ${String((m && m.text) || "")}`, ""));
+    lines.push(`**${cleanPackLine(m && m.who, 80) || "Studio"}:** ${String((m && m.text) || "")}`, ""));
   else lines.push("_No conversation yet._", "");
-  lines.push("## Documents", "");
-  if (docs.length) docs.forEach(d => {
+  lines.push("## Documents (in production order)", "");
+  if (docs.length) docs.forEach((d, i) => {
     const stars = d && Number.isInteger(Number(d.stars)) && Number(d.stars) >= 1 && Number(d.stars) <= 5
       ? ` — ${"★".repeat(Number(d.stars))}${"☆".repeat(5 - Number(d.stars))} (${Number(d.stars)}/5)` : "";
-    lines.push(`### ${String((d && d.agent) || "Agent")} — ${String((d && d.title) || "Document")}${stars}`, "", String((d && d.text) || "").trim(), "");
+    lines.push(`### ${i + 1}. ${cleanPackLine(d && d.agent, 80) || "Agent"} — ${cleanPackLine(d && d.title, 200) || "Document"}${stars}`, "", String((d && d.text) || "").trim(), "");
   });
   else lines.push("_No documents yet — run a production first._", "");
+  lines.push(...formatUsageSummaryMarkdown(src.usageSummary, src.usageNote));
   /* Stars are project memory, so their summary may travel in this pack.
      Only pre-formatted summary lines are picked — never settings or keys. */
   const starLines = (Array.isArray(src.starLines) ? src.starLines : [])
     .map(l => cleanString(l, 500)).filter(Boolean);
   if (starLines.length) lines.push(...starLines);
+  lines.push("---", "",
+    "_Downloaded from Studio Chat. This pack never contains an API key: keys stay in the owner's browser and are sent only to the provider they chose._", "");
   return lines.join("\n");
+}
+function buildProductionPack(input){ return buildMarkdownPack(input); }
+/* Map a saved history entry to pack input, picking known fields only.
+   History stores no model or usage, so none is invented for its pack. */
+function productionPackInputFromHistory(entry, exportedAt){
+  const src = entry && typeof entry === "object" ? entry : {};
+  return {
+    idea: src.idea, date: src.createdAt, exportedAt,
+    mode: src.mode, providerLabel: src.providerLabel, verdict: src.verdict,
+    conversation: src.conversation, documents: src.documents
+  };
 }
 
 /* Project memory: last project only, browser-local, separate from settings.
@@ -1367,6 +1483,7 @@ function applyProjectSnapshot(snapshot){
   conversation.forEach(m => renderChatMessage(m.who, m.text, m.who === "You"));
   documents = (snapshot.documents || []).map(d => ({ ...d }));
   currentIdea = snapshot.idea || "";
+  currentRunModel = ""; /* snapshots/history store no model, so none is claimed */
   currentRunId = snapshot.runId || snapshot.id || ("restored-" + (snapshot.savedAt || snapshot.createdAt || ""));
   starsUnlocked = documents.some(d => d.agentId === "judge" || d.agent === "Judge");
   els.docWindow.innerHTML = "";
@@ -1460,6 +1577,7 @@ function renderProductionHistory(){
       <span class="history-btns">
         <button class="history-pin-btn" data-history-pin="${esc(entry.id)}" aria-pressed="${entry.pinned ? "true" : "false"}" title="${entry.pinned ? "Unpin this favourite" : "Pin this favourite to the top"}" ${running ? "disabled" : ""}>${entry.pinned ? "Unpin" : "Pin"}</button>
         <button data-history-restore="${esc(entry.id)}" ${running ? "disabled" : ""}>Restore</button>
+        <button data-history-download="${esc(entry.id)}" title="Download this production as one Markdown pack (idea, documents, verdict; no API key)">Download pack (.md)</button>
         <button data-history-delete="${esc(entry.id)}" ${running ? "disabled" : ""}>Delete</button>
       </span>
     </div>`;
@@ -1472,6 +1590,8 @@ function renderProductionHistory(){
     btn.addEventListener("click", () => restoreHistoryEntry(btn.dataset.historyRestore)));
   els.productionHistoryList.querySelectorAll("[data-history-delete]").forEach(btn =>
     btn.addEventListener("click", () => deleteHistoryEntry(btn.dataset.historyDelete)));
+  els.productionHistoryList.querySelectorAll("[data-history-download]").forEach(btn =>
+    btn.addEventListener("click", () => downloadHistoryEntry(btn.dataset.historyDownload)));
 }
 function guardHistoryEdit(){
   if (!running) return false;
@@ -1543,6 +1663,19 @@ function restoreHistoryEntry(id){
   feed(`<b>Production restored from history</b> — ${esc(new Date(entry.createdAt).toLocaleString())}, ${esc(historySummaryText(entry))}${restoredCustoms > 0 ? `, ${restoredCustoms} custom agent(s) brought back` : ""}. Saved only in this browser; no API key was stored or needed.`);
   chat("Boss", "Restored that production from history — idea, chat and documents are back on screen. Run it again, award stars, or download the pack. Your settings and saved key were not changed.");
 }
+/* Download one saved production as a single Markdown pack without
+   restoring it: idea, date, mode/provider, Judge verdict, conversation
+   and documents in order. Read-only and local-only (Blob), so it works
+   while another production runs and Demo mode stays zero-network.
+   History stores no API key, model or usage, so none can be included. */
+function downloadHistoryEntry(id){
+  const entry = productionHistory.find(e => e.id === id);
+  if (!entry) { renderProductionHistory(); return; }
+  const filename = productionPackFilename(entry.idea, entry.createdAt);
+  const md = buildProductionPack(productionPackInputFromHistory(entry, new Date().toISOString()));
+  downloadText(filename, md, "text/markdown");
+  feed(`<b>Production pack downloaded</b> — ${esc(filename)} (${esc(new Date(entry.createdAt).toLocaleString())}, ${esc(historySummaryText(entry))}). One Markdown file with the idea, documents in order and Judge verdict. No API key is ever included, and history and the documents on screen are unchanged.`);
+}
 function deleteHistoryEntry(id){
   if (guardHistoryEdit()) return;
   const entry = productionHistory.find(e => e.id === id);
@@ -1576,6 +1709,7 @@ async function runProduction(){
      provider's display label only — never the key. */
   currentRunMode = isDemo() ? "demo" : "live";
   currentRunProviderLabel = isDemo() ? "" : PROVIDERS[els.providerSelect.value].label;
+  currentRunModel = isDemo() ? "" : els.modelInput.value.trim();
   starsUnlocked = false;
   documents = []; els.docWindow.innerHTML = ""; renderStoryboard(); els.activityFeed.innerHTML = "";
   agents.forEach(a => { setAgentState(a, "", "Waiting"); const s = $("stamp-" + a.id); if (s) s.className = "stamp"; });
@@ -1624,7 +1758,7 @@ async function runProduction(){
       recordProductionHistory(idea);
       await sleep(450);
     }
-    chat("Boss", "Production pack complete — plan, shot list, camera spec, edit plan, continuity locks and QC gate. Copy the documents, download the conversation + documents pack below the studio window, or export your studio setup (no API key) from the left panel. This project is saved in project memory in this browser only (no API key), so it is restored next visit. Award Judge reward stars under each document — they stay in this browser and ride along in the Markdown pack, never in the setup export. This production is also in Production history (left panel, this browser only, no API key, never in the setup export) — restore it any time. Still to come: voice mode and MCP.");
+    chat("Boss", "Production pack complete — plan, shot list, camera spec, edit plan, continuity locks and QC gate. Copy the documents, download the production pack (.md) below the studio window, or export your studio setup (no API key) from the left panel. This project is saved in project memory in this browser only (no API key), so it is restored next visit. Award Judge reward stars under each document — they stay in this browser and ride along in the Markdown pack, never in the setup export. This production is also in Production history (left panel, this browser only, no API key, never in the setup export) — restore it any time. Still to come: voice mode and MCP.");
   } catch(err){
     const msg = err.name === "AbortError" ? "Stopped by you." : err.message;
     feed(`<b>Stopped:</b> ${esc(msg)}`);
@@ -1754,9 +1888,23 @@ function downloadText(filename, content, type){
 }
 els.downloadDocsBtn.addEventListener("click", () => {
   if (!documents.length && !conversation.length) { chat("Boss", "Nothing to download yet — run a production first."); return; }
-  const md = buildMarkdownPack({ conversation, documents, starLines: formatStarsMarkdown(starLedger), exportedAt: new Date().toISOString() });
-  downloadText("studio-chat-conversation-and-documents.md", md, "text/markdown");
-  feed("<b>Conversation + documents pack downloaded</b> (.md), including any Judge reward stars. No API key is ever included.");
+  /* Only display facts are passed in — provider label and the model name
+     captured at run start, never els.apiKeyInput or the endpoint. Usage
+     is the session meter estimate (since the last reset), labelled so. */
+  const idea = currentIdea || els.ideaInput.value.trim();
+  const saved = productionHistory.find(e => e.id === currentRunId);
+  const date = saved ? saved.createdAt : new Date().toISOString();
+  const filename = productionPackFilename(idea, date);
+  const md = buildProductionPack({
+    idea, date, exportedAt: new Date().toISOString(),
+    mode: currentRunMode, providerLabel: currentRunProviderLabel, model: currentRunModel,
+    verdict: parseVerdict(documents), conversation, documents,
+    usageSummary: buildUsageSummary(usage, agents, getUsagePrices()),
+    usageNote: "Session meter total since the last reset, so it can include earlier productions in this session.",
+    starLines: formatStarsMarkdown(starLedger)
+  });
+  downloadText(filename, md, "text/markdown");
+  feed(`<b>Production pack downloaded</b> — ${esc(filename)}: film idea, date, ${currentRunMode === "live" ? "provider/model, " : ""}Judge verdict, conversation, every document in order, usage estimate and any Judge reward stars, in one Markdown file. No API key is ever included.`);
 });
 els.exportSetupBtn.addEventListener("click", () => {
   /* Only shareable settings are passed in — the API key is never read here. */

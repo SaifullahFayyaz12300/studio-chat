@@ -84,6 +84,11 @@ document window line by line where the provider supports streaming.
   stored only in this browser under their own storage key. They are
   included in the downloaded Markdown pack, and deliberately never
   included in the shareable setup export.
+- **Production pack downloads never contain your key.** The pack builder
+  picks only known display fields (idea, date, mode, provider label,
+  model name, verdict, conversation, documents, usage estimate, stars);
+  key/secret/token fields and the custom endpoint are ignored by
+  construction, so they cannot reach the downloaded Markdown file.
 - **Production history never contains your key.** Past productions
   (idea, date, Demo/Live mode with provider name, conversation,
   documents, custom agents and the pinned/favourite flag) are stored
@@ -173,7 +178,9 @@ document window line by line where the provider supports streaming.
   saved key and without reordering history; **Delete** removes one
   entry and **Clear all history** removes them all, leaving the
   documents on screen, project memory, stars and your key untouched.
-  Pin/restore/delete/clear are paused while a production is running.
+  Pin/restore/delete/clear are paused while a production is running;
+  **Download pack (.md)** is read-only, so it works any time and
+  changes neither history nor the documents on screen.
   **Search / filter history** finds a past production fast: type words
   (every word must match — searched across the film idea, agents,
   document titles and text, conversation, custom agents, Judge verdict
@@ -190,8 +197,25 @@ document window line by line where the provider supports streaming.
   never stored in it**, it is **never included in the setup export**,
   and recording/restoring is local-only, so Demo mode still makes zero
   network requests.
-- **Copy documents / download the conversation + documents pack** as
-  Markdown (including any stars awarded).
+- **Production pack download** — **⬇ Download production pack (.md)**
+  under the document window saves the production on screen as one
+  Markdown file: film idea, date, mode, provider and model (captured at
+  run start; Demo packs say no provider), Judge verdict up top,
+  conversation, every agent document numbered in production order
+  (with any stars awarded), a usage-summary estimate (per agent and
+  total, session meter since the last reset, clearly labelled an
+  estimate, not a bill) and the stars summary. The filename is
+  slugified from the idea and date, e.g.
+  `studio-chat-lighthouse-keeper-2026-12-23.md` (accents folded, capped
+  length, `production` fallback). Every entry in Production history
+  also has its own **Download pack (.md)** button, so a past production
+  can be downloaded without restoring it — history stores no model or
+  usage, so its pack honestly omits them instead of inventing values.
+  **Your API key is never included** (nor your endpoint): the builder
+  picks only known display fields and ignores key/secret/token fields
+  by construction. Downloading is a local Blob, so Demo mode still
+  makes zero network requests. **Copy all documents** remains for a
+  quick clipboard copy.
 - **English only, universal** — any film, genre, model, user.
 
 ## The crew
@@ -223,6 +247,12 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
 - **Done:** production history — past productions (idea, date, Demo/Live mode, documents/pack summary) saved browser-local only, capped at 12, with restore + delete + clear-all, never storing the API key and never in the setup export, demo included with zero network.
 - **Done:** production history search/filter — word search (all words must match) across idea, agents, documents, chat, verdict, provider and date, plus Demo-only/Live-only filter, showing-X-of-Y count and clear-search; view-only, search text never saved, browser-local, demo included with zero network.
 - **Done:** pin/favourite production history — pin/unpin a past production, pinned sort first (then newest) with a PINNED badge, Pinned-only filter combining with search + Demo/Live, pinned flag persisted browser-local in the history store (strict-boolean cleaned, secret fields still stripped, never in the setup export, never a key), cap keeps pinned ahead of unpinned (oldest pinned only falls off if pins alone fill all 12), demo included with zero network.
+- **Done:** production pack download — the production on screen or any
+  saved history production as one Markdown file (idea, date, mode,
+  provider/model and usage estimate when present, Judge verdict,
+  conversation, documents in order, stars), filename slugified from
+  idea + date, API key and endpoint never included by construction,
+  demo included with zero network.
 - **Next:** voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.
