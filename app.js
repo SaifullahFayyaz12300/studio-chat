@@ -44,7 +44,7 @@ let agents = [
 
 const $ = (id) => document.getElementById(id);
 const els = {};
-["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistorySearch","productionHistoryModeFilter","productionHistoryPinnedOnly","clearProductionHistoryFilterBtn","productionHistoryFilterStatus","productionHistoryList","clearProductionHistoryBtn","exportHistoryBackupBtn","importHistoryBackupInput","importHistoryBackupStatus","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
+["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistorySearch","productionHistoryModeFilter","productionHistoryPinnedOnly","productionHistoryTagFilter","clearProductionHistoryFilterBtn","productionHistoryFilterStatus","productionHistoryList","clearProductionHistoryBtn","exportHistoryBackupBtn","importHistoryBackupInput","importHistoryBackupStatus","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
   .forEach(id => els[id] = $(id));
 
 let running = false, abortController = null;
@@ -453,6 +453,67 @@ function validateStudioSetupImport(data){
   };
   return { ok: errors.length === 0, errors, warnings, strippedSecretFields, setup };
 }
+/* Production tags: short user labels on a history production (e.g.
+   "client", "vertical", "redo"). Cleaned the same way everywhere they
+   are read — history store, backup file, Markdown pack, filter — so a
+   poisoned input can never smuggle a key in as a "tag": only plain
+   strings are accepted (objects are ignored, so {apiKey: ...} yields
+   nothing), secret-looking values are dropped WHOLE before any length
+   cap could truncate a pasted key into a leaking prefix, and the rest
+   are trimmed, de-duplicated case-insensitively, and capped in count
+   and length. Tags are browser-local history data: they travel in the
+   history backup and the production pack, never in the setup export. */
+const PRODUCTION_TAG_MAX_COUNT = 8;
+const PRODUCTION_TAG_MAX_LENGTH = 24;
+const SECRET_TAG = /(api[-_ ]?key|secret|token|password|passwd|authorization|credential|bearer\s|private[-_ ]?key)/i;
+const SECRET_TAG_VALUE = /^(sk[-_]|sk-ant[-_]|ghp_|gho_|github_pat_|xai-|AIza|AKIA|-----BEGIN)/;
+function isSecretLookingTag(raw){
+  const value = String(raw == null ? "" : raw).trim();
+  if (!value) return false;
+  if (SECRET_FIELD.test(value.replace(/^[#\s]+/, ""))) return true;
+  if (SECRET_TAG.test(value) || SECRET_TAG_VALUE.test(value.replace(/^[#\s]+/, ""))) return true;
+  /* A long unbroken token-like string is key-shaped, not a label. */
+  if (!/\s/.test(value) && value.length >= 32 && /^[A-Za-z0-9_\-+/=.]+$/.test(value)) return true;
+  if (/^[0-9a-fA-F]{32,}$/.test(value)) return true;
+  return false;
+}
+function cleanProductionTag(value){
+  if (typeof value !== "string") return "";
+  const raw = value.trim();
+  if (!raw || isSecretLookingTag(raw)) return "";
+  const cleaned = raw.replace(/^#+/, "").replace(/\s+/g, " ")
+    .replace(/[^\p{L}\p{N} \-_&+.]/gu, "").replace(/\s+/g, " ").trim()
+    .replace(/^[-_&+.]+|[-_&+.]+$/g, "").slice(0, PRODUCTION_TAG_MAX_LENGTH)
+    .replace(/[-_&+.\s]+$/g, "").trim();
+  return cleaned && !isSecretLookingTag(cleaned) ? cleaned : "";
+}
+/* Accepts a list of tags or one comma-separated string (the edit box).
+   First spelling wins on case-insensitive duplicates. */
+function cleanProductionTags(input){
+  const rawList = Array.isArray(input) ? input
+    : (typeof input === "string" ? input.split(",") : []);
+  const seen = new Set(), tags = [];
+  rawList.forEach(raw => {
+    if (tags.length >= PRODUCTION_TAG_MAX_COUNT) return;
+    const tag = cleanProductionTag(raw);
+    if (!tag || seen.has(tag.toLowerCase())) return;
+    seen.add(tag.toLowerCase());
+    tags.push(tag);
+  });
+  return tags;
+}
+function parseProductionTagsInput(text){ return cleanProductionTags(text); }
+function mergeProductionTags(a, b){
+  return cleanProductionTags([...cleanProductionTags(a), ...cleanProductionTags(b)]);
+}
+function cleanProductionTagFilter(value){
+  const tags = cleanProductionTags(typeof value === "string" ? [value] : value);
+  return tags.length ? tags[0] : "";
+}
+function productionTagsText(tags){
+  return cleanProductionTags(tags).join(", ");
+}
+
 /* Production pack: one Markdown file for the production on screen or a
    saved history production — film idea, date, mode, provider/model and
    usage summary when present, Judge verdict, conversation, every agent
@@ -545,6 +606,7 @@ function buildMarkdownPack(input){
   const providerLabel = cleanPackLine(src.providerLabel || src.provider, 80);
   const model = mode === "demo" ? "" : cleanPackLine(src.model, 200);
   const verdict = parseVerdict(docs.map(d => ({ text: String((d && d.text) || "") })), src.verdict);
+  const tags = cleanProductionTags(src.tags);
   const lines = ["# Studio Chat — Production Pack", "", "## Film idea", "",
     idea || "_No film idea recorded._", "", "## Production details", ""];
   if (date) lines.push(`- **Date:** ${date}`);
@@ -554,6 +616,7 @@ function buildMarkdownPack(input){
   else if (mode === "demo") lines.push("- **Provider:** none (Demo mode)");
   if (model) lines.push(`- **Model:** \`${model.replace(/`/g, "")}\``);
   lines.push(`- **Judge verdict:** ${verdict ? `**${verdict}**` : "not recorded yet"}`);
+  if (tags.length) lines.push(`- **Tags:** ${tags.join(", ")}`);
   lines.push(`- **Documents:** ${docs.length}` +
     (docs.length ? ` (${docs.map(d => cleanPackLine(d && d.agent, 80) || "Agent").join(" → ")})` : ""), "");
   lines.push("## Judge verdict", "",
@@ -589,6 +652,7 @@ function productionPackInputFromHistory(entry, exportedAt){
   return {
     idea: src.idea, date: src.createdAt, exportedAt,
     mode: src.mode, providerLabel: src.providerLabel, verdict: src.verdict,
+    tags: cleanProductionTags(src.tags),
     conversation: src.conversation, documents: src.documents
   };
 }
@@ -727,6 +791,7 @@ function buildHistoryEntry(input){
     providerLabel: mode === "live" ? cleanString(src.providerLabel, 80) : "",
     pinned: cleanHistoryPinned(src.pinned) || cleanHistoryPinned(src.favourite)
       || cleanHistoryPinned(src.favorite),
+    tags: cleanProductionTags(src.tags),
     idea: fields.idea,
     conversation: fields.conversation.slice(-PRODUCTION_HISTORY_CAPS.messages),
     documents: fields.documents.slice(0, PRODUCTION_HISTORY_CAPS.documents)
@@ -779,6 +844,10 @@ function upsertHistoryEntry(entries, rawEntry, cap){
     if (typeof raw.pinned !== "boolean" && typeof raw.favourite !== "boolean"
         && typeof raw.favorite !== "boolean")
       entry.pinned = existing.pinned;
+    /* Tags survive re-recording (documents landing, stars) unless the
+       caller explicitly passes a tag list — an explicit empty list
+       clears them, an absent one keeps the user's labels. */
+    if (!("tags" in raw)) entry.tags = existing.tags;
   }
   return applyHistoryCap([entry, ...list.filter(e => e.id !== entry.id)], cap);
 }
@@ -799,11 +868,41 @@ function toggleHistoryPinned(entries, id){
   const entry = list.find(e => e.id === cleanString(id, 80));
   return entry ? setHistoryPinned(list, entry.id, !entry.pinned) : list;
 }
+/* Set/add/remove the tags on one past production. Only the cleaned tag
+   list changes — dates, order, documents and pin are untouched, and
+   nothing is exported or sent anywhere. Unknown id changes nothing. */
+function setHistoryTags(entries, id, tags){
+  const wanted = cleanString(id, 80);
+  return applyHistoryCap(cleanHistoryList(entries)
+    .map(e => e.id === wanted ? { ...e, tags: cleanProductionTags(tags) } : e));
+}
+function addHistoryTag(entries, id, tag){
+  const list = cleanHistoryList(entries);
+  const entry = list.find(e => e.id === cleanString(id, 80));
+  return entry ? setHistoryTags(list, entry.id, mergeProductionTags(entry.tags, [tag])) : list;
+}
+function removeHistoryTag(entries, id, tag){
+  const list = cleanHistoryList(entries);
+  const entry = list.find(e => e.id === cleanString(id, 80));
+  if (!entry) return list;
+  const wanted = cleanProductionTagFilter(tag).toLowerCase();
+  return setHistoryTags(list, entry.id,
+    entry.tags.filter(t => t.toLowerCase() !== wanted));
+}
+/* Every tag in use, de-duplicated case-insensitively (first spelling
+   wins) and sorted, for the filter dropdown. */
+function historyTagOptions(entries){
+  const seen = new Map();
+  cleanHistoryList(entries).forEach(e => e.tags.forEach(t => {
+    if (!seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t);
+  }));
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+}
 function summarizeHistoryEntry(rawEntry){
   const entry = cleanHistoryEntry(rawEntry);
   if (!entry) return { documentCount: 0, agents: [], titles: [], totalChars: 0,
     starsAwarded: 0, ratedDocuments: 0, verdict: null, mode: "demo", providerLabel: "",
-    pinned: false };
+    pinned: false, tags: [] };
   const agents = [], titles = [];
   let totalChars = 0, starsAwarded = 0, ratedDocuments = 0;
   entry.documents.forEach(d => {
@@ -814,7 +913,8 @@ function summarizeHistoryEntry(rawEntry){
   });
   return { documentCount: entry.documents.length, agents, titles, totalChars,
     starsAwarded, ratedDocuments, verdict: entry.verdict,
-    mode: entry.mode, providerLabel: entry.providerLabel, pinned: entry.pinned };
+    mode: entry.mode, providerLabel: entry.providerLabel, pinned: entry.pinned,
+    tags: entry.tags };
 }
 function historySummaryText(rawEntry){
   const s = summarizeHistoryEntry(rawEntry);
@@ -862,7 +962,8 @@ function cleanHistoryBackupEntries(list){
     if (!existing) { byId.set(entry.id, entry); return; }
     duplicates += 1;
     const newer = entry.updatedAt > existing.updatedAt ? entry : existing;
-    byId.set(entry.id, { ...newer, pinned: existing.pinned || entry.pinned });
+    byId.set(entry.id, { ...newer, pinned: existing.pinned || entry.pinned,
+      tags: mergeProductionTags(existing.tags, entry.tags) });
   });
   return { entries: [...byId.values()], invalid, duplicates };
 }
@@ -925,13 +1026,18 @@ function mergeProductionHistoryBackup(existing, incoming){
   cleanHistoryBackupEntries(incoming).entries.forEach(entry => {
     const current = byId.get(entry.id);
     if (!current) { byId.set(entry.id, entry); newIds.add(entry.id); return; }
+    /* Tags union on merge (like pins are kept), so importing never
+       strips labels either copy carries. */
+    const mergedTags = mergeProductionTags(current.tags, entry.tags);
     if (entry.updatedAt > current.updatedAt) {
       byId.set(entry.id, { ...entry,
         createdAt: current.createdAt < entry.createdAt ? current.createdAt : entry.createdAt,
-        pinned: current.pinned || entry.pinned });
+        pinned: current.pinned || entry.pinned, tags: mergedTags });
       updated += 1;
-    } else if (entry.pinned && !current.pinned) {
-      byId.set(entry.id, { ...current, pinned: true });
+    } else if ((entry.pinned && !current.pinned)
+        || mergedTags.length !== current.tags.length) {
+      byId.set(entry.id, { ...current,
+        pinned: current.pinned || entry.pinned, tags: mergedTags });
       updated += 1;
     } else duplicates += 1;
   });
@@ -974,18 +1080,22 @@ function historyEntrySearchText(rawEntry){
   if (!entry) return "";
   const parts = [entry.idea, entry.mode, entry.providerLabel, entry.verdict || "",
     entry.createdAt, entry.createdAt.slice(0, 10),
-    entry.pinned ? "pinned favourite favorite" : ""];
+    entry.pinned ? "pinned favourite favorite" : "",
+    entry.tags.join(" ")];
   entry.documents.forEach(d => parts.push(d.agent, d.title, d.text));
   entry.conversation.forEach(m => parts.push(m.who, m.text));
   entry.customAgents.forEach(a => parts.push(a.name, a.role, a.label));
   return parts.join("\n").toLowerCase();
 }
-function matchesHistoryFilter(rawEntry, query, mode, pinnedOnly){
+function matchesHistoryFilter(rawEntry, query, mode, pinnedOnly, tag){
   const entry = cleanHistoryEntry(rawEntry);
   if (!entry) return false;
   const wanted = cleanHistoryFilterMode(mode);
   if (wanted !== "all" && entry.mode !== wanted) return false;
   if (cleanHistoryPinnedOnly(pinnedOnly) && !entry.pinned) return false;
+  const wantedTag = cleanProductionTagFilter(tag);
+  if (wantedTag && !entry.tags.some(t => t.toLowerCase() === wantedTag.toLowerCase()))
+    return false;
   const terms = historySearchTerms(query);
   if (!terms.length) return true;
   const haystack = historyEntrySearchText(entry);
@@ -994,20 +1104,22 @@ function matchesHistoryFilter(rawEntry, query, mode, pinnedOnly){
 /* Filtered view keeps the stored pinned-first, then newest order and the
    cap; search, mode and pinned-only combine (all must pass), and the
    underlying history list is returned untouched when nothing is filtered. */
-function filterProductionHistory(entries, query, mode, pinnedOnly){
+function filterProductionHistory(entries, query, mode, pinnedOnly, tag){
   return cleanHistoryList(entries)
-    .filter(entry => matchesHistoryFilter(entry, query, mode, pinnedOnly));
+    .filter(entry => matchesHistoryFilter(entry, query, mode, pinnedOnly, tag));
 }
-function historyFilterStatusText(total, shown, query, mode, pinnedOnly){
+function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag){
   const terms = historySearchTerms(query);
   const wanted = cleanHistoryFilterMode(mode);
   const pinned = cleanHistoryPinnedOnly(pinnedOnly);
+  const wantedTag = cleanProductionTagFilter(tag);
   if (!total) return "Nothing to search yet — past productions will appear here.";
-  if (!terms.length && wanted === "all" && !pinned)
-    return `Showing all ${total} past production(s), pinned first. Search words must all match (idea, agents, documents, chat, verdict or date).`;
+  if (!terms.length && wanted === "all" && !pinned && !wantedTag)
+    return `Showing all ${total} past production(s), pinned first. Search words must all match (idea, agents, documents, chat, verdict, tags or date).`;
   const what = [terms.length ? `matching "${terms.join(" ")}"` : "",
     wanted !== "all" ? (wanted === "live" ? "Live only" : "Demo only") : "",
-    pinned ? "Pinned only" : ""].filter(Boolean).join(", ");
+    pinned ? "Pinned only" : "",
+    wantedTag ? `tagged "${wantedTag}"` : ""].filter(Boolean).join(", ");
   return shown
     ? `Showing ${shown} of ${total} past production(s) ${what}. Clear the search to see them all — filtering never deletes or changes history.`
     : `No past productions ${what} (0 of ${total} shown). Clear the search to see them all — nothing was deleted.`;
@@ -1678,17 +1790,30 @@ function renderProductionHistory(){
   const query = els.productionHistorySearch ? els.productionHistorySearch.value : "";
   const mode = els.productionHistoryModeFilter ? els.productionHistoryModeFilter.value : "all";
   const pinnedOnly = els.productionHistoryPinnedOnly ? els.productionHistoryPinnedOnly.checked : false;
-  const visible = filterProductionHistory(productionHistory, query, mode, pinnedOnly);
+  /* Tag dropdown lists every tag in use; a selection whose tag was
+     removed from its last production falls back to All tags. */
+  let tag = "";
+  if (els.productionHistoryTagFilter){
+    const wanted = cleanProductionTagFilter(els.productionHistoryTagFilter.value);
+    const options = historyTagOptions(productionHistory);
+    tag = options.find(t => t.toLowerCase() === wanted.toLowerCase()) || "";
+    els.productionHistoryTagFilter.innerHTML =
+      `<option value="">All tags</option>` + options.map(t =>
+        `<option value="${esc(t)}"${t === tag ? " selected" : ""}>${esc(t)}</option>`).join("");
+    els.productionHistoryTagFilter.value = tag;
+    els.productionHistoryTagFilter.disabled = !options.length;
+  }
+  const visible = filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag);
   const pinnedCount = productionHistory.filter(e => e.pinned).length;
   els.productionHistoryStatus.textContent = productionHistory.length
-    ? `${productionHistory.length} past production(s) saved in this browser only (${pinnedCount} pinned; pinned first, then newest, max ${PRODUCTION_HISTORY_CAP} kept — the cap drops the oldest unpinned first, so pinned favourites stay; if all ${PRODUCTION_HISTORY_CAP} are pinned, unpin or delete one to make room for new productions). Pin keeps a favourite at the top; Restore puts one back on screen; your API key is never stored here and history (pins included) is never in the setup export.`
-    : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Pin a favourite to keep it at the top and safe from the cap. Your API key is never stored here and history is never in the setup export.`;
+    ? `${productionHistory.length} past production(s) saved in this browser only (${pinnedCount} pinned; pinned first, then newest, max ${PRODUCTION_HISTORY_CAP} kept — the cap drops the oldest unpinned first, so pinned favourites stay; if all ${PRODUCTION_HISTORY_CAP} are pinned, unpin or delete one to make room for new productions). Pin keeps a favourite at the top; tag a production to group and filter it; Restore puts one back on screen; your API key is never stored here and history (pins and tags included) is never in the setup export.`
+    : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Pin a favourite to keep it at the top and safe from the cap, and tag productions to group them. Your API key is never stored here and history is never in the setup export.`;
   if (els.productionHistoryFilterStatus)
     els.productionHistoryFilterStatus.textContent =
-      historyFilterStatusText(productionHistory.length, visible.length, query, mode, pinnedOnly);
+      historyFilterStatusText(productionHistory.length, visible.length, query, mode, pinnedOnly, tag);
   if (els.clearProductionHistoryFilterBtn)
     els.clearProductionHistoryFilterBtn.disabled =
-      !historySearchTerms(query).length && cleanHistoryFilterMode(mode) === "all" && !pinnedOnly;
+      !historySearchTerms(query).length && cleanHistoryFilterMode(mode) === "all" && !pinnedOnly && !tag;
   els.clearProductionHistoryBtn.disabled = running || !productionHistory.length;
   /* Backup export is read-only, so it works while a production runs;
      importing merges into history, so it waits until the run stops. */
@@ -1705,6 +1830,12 @@ function renderProductionHistory(){
         <strong>${esc(idea || "(no idea text)")}</strong>
         <span>${esc(new Date(entry.createdAt).toLocaleString())} · ${esc(historySummaryText(entry))}${entry.id === currentRunId ? " · on screen now" : ""}</span>
         ${summary.titles.length ? `<span>Pack: ${esc(summary.titles.join(" · "))}</span>` : ""}
+        ${entry.tags.length ? `<span class="history-tags">${entry.tags.map(t =>
+          `<span class="history-tag"><button class="history-tag-filter" data-history-tag-filter="${esc(t)}" title="Show only productions tagged ${esc(t)}">${esc(t)}</button><button class="history-tag-remove" data-history-tag-remove="${esc(entry.id)}" data-history-tag="${esc(t)}" title="Remove tag ${esc(t)}" aria-label="Remove tag ${esc(t)}" ${running ? "disabled" : ""}>×</button></span>`).join("")}</span>` : ""}
+        <span class="history-tag-edit">
+          <input type="text" data-history-tags-input="${esc(entry.id)}" value="${esc(productionTagsText(entry.tags))}" placeholder="Tags, comma separated (max ${PRODUCTION_TAG_MAX_COUNT}, ${PRODUCTION_TAG_MAX_LENGTH} chars each)" aria-label="Tags for this production, comma separated" autocomplete="off" ${running ? "disabled" : ""}>
+          <button data-history-tags-save="${esc(entry.id)}" title="Save these tags (edit the list to add or remove tags; secret-looking tags are dropped)" ${running ? "disabled" : ""}>Save tags</button>
+        </span>
       </div>
       ${entry.pinned ? `<span class="history-pinned">📌 PINNED</span>` : ""}
       <span class="history-mode ${entry.mode}">${entry.mode === "live" ? "LIVE" : "DEMO"}</span>
@@ -1726,10 +1857,23 @@ function renderProductionHistory(){
     btn.addEventListener("click", () => deleteHistoryEntry(btn.dataset.historyDelete)));
   els.productionHistoryList.querySelectorAll("[data-history-download]").forEach(btn =>
     btn.addEventListener("click", () => downloadHistoryEntry(btn.dataset.historyDownload)));
+  els.productionHistoryList.querySelectorAll("[data-history-tags-save]").forEach(btn =>
+    btn.addEventListener("click", () => saveHistoryEntryTags(btn.dataset.historyTagsSave)));
+  els.productionHistoryList.querySelectorAll("[data-history-tags-input]").forEach(input =>
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter"){ event.preventDefault(); saveHistoryEntryTags(input.dataset.historyTagsInput); }
+    }));
+  els.productionHistoryList.querySelectorAll("[data-history-tag-remove]").forEach(btn =>
+    btn.addEventListener("click", () => removeHistoryEntryTag(btn.dataset.historyTagRemove, btn.dataset.historyTag)));
+  els.productionHistoryList.querySelectorAll("[data-history-tag-filter]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      if (els.productionHistoryTagFilter) els.productionHistoryTagFilter.value = btn.dataset.historyTagFilter;
+      renderProductionHistory();
+    }));
 }
 function guardHistoryEdit(){
   if (!running) return false;
-  chat("Boss", "Stop the production before pinning, restoring, deleting or clearing production history.");
+  chat("Boss", "Stop the production before pinning, tagging, restoring, deleting or clearing production history.");
   return true;
 }
 /* Record (or update) the production on screen. Called as each document
@@ -1745,6 +1889,7 @@ function recordProductionHistory(idea){
     mode: currentRunMode || (existing ? existing.mode : (isDemo() ? "demo" : "live")),
     providerLabel: currentRunProviderLabel || (existing ? existing.providerLabel : ""),
     pinned: existing ? existing.pinned : false,
+    tags: existing ? existing.tags : [],
     idea: idea || currentIdea || els.ideaInput.value,
     conversation, documents,
     customAgents: agents.filter(a => !a.builtin)
@@ -1775,6 +1920,36 @@ function toggleHistoryEntryPin(id){
   feed(nowPinned && nowPinned.pinned
     ? `<b>Production pinned</b> — ${esc(new Date(entry.createdAt).toLocaleString())}, ${esc(historySummaryText(entry))}. Pinned favourites stay at the top of production history and are kept ahead of unpinned ones when the max-${PRODUCTION_HISTORY_CAP} cap trims. Saved only in this browser; pins are never in the setup export.`
     : `<b>Production unpinned</b> — ${esc(new Date(entry.createdAt).toLocaleString())}, ${esc(historySummaryText(entry))}. It is back in newest-first order and can fall off when the max-${PRODUCTION_HISTORY_CAP} cap trims. Documents on screen, project memory and your saved key are untouched.`);
+}
+/* Add/edit/remove tags on one past production: the edit box holds the
+   whole comma-separated list (edit it to add or remove), each chip has
+   its own ×, and clicking a chip filters by that tag. Cleaned on save
+   (trimmed, de-duplicated, capped, secret-looking dropped), saved only
+   in the browser-local history store — never in the setup export,
+   never a key, no network. */
+function saveHistoryEntryTags(id){
+  if (guardHistoryEdit()) return;
+  const entry = productionHistory.find(e => e.id === id);
+  if (!entry) { renderProductionHistory(); return; }
+  const input = els.productionHistoryList
+    ? els.productionHistoryList.querySelector(`[data-history-tags-input="${CSS.escape(id)}"]`) : null;
+  const tags = parseProductionTagsInput(input ? input.value : "");
+  productionHistory = setHistoryTags(productionHistory, id, tags);
+  saveProductionHistory();
+  renderProductionHistory();
+  feed(tags.length
+    ? `<b>Production tagged</b> — ${esc(tags.join(", "))} (${esc(new Date(entry.createdAt).toLocaleString())}). Filter by tag above, or click a tag chip. Tags are saved only in this browser, ride in the history backup and the production pack, and are never in the setup export.`
+    : `<b>Production tags cleared</b> — ${esc(new Date(entry.createdAt).toLocaleString())} now has no tags. Documents on screen, project memory and your saved key are untouched.`);
+}
+function removeHistoryEntryTag(id, tag){
+  if (guardHistoryEdit()) return;
+  const entry = productionHistory.find(e => e.id === id);
+  if (!entry) { renderProductionHistory(); return; }
+  productionHistory = removeHistoryTag(productionHistory, id, tag);
+  saveProductionHistory();
+  renderProductionHistory();
+  const left = (productionHistory.find(e => e.id === id) || { tags: [] }).tags;
+  feed(`<b>Tag removed</b> — "${esc(cleanProductionTagFilter(tag))}" taken off ${esc(new Date(entry.createdAt).toLocaleString())}${left.length ? `; remaining tags: ${esc(left.join(", "))}` : "; it now has no tags"}. Saved only in this browser.`);
 }
 function restoreHistoryEntry(id){
   if (guardHistoryEdit()) return;
@@ -1938,7 +2113,7 @@ els.clearProjectMemoryBtn.addEventListener("click", () => {
   feed("<b>Project memory cleared</b> from this browser. The documents on screen stay until you run a new production" + (running ? ", and the running production will save again when its next document finishes." : "."));
 });
 els.clearProductionHistoryBtn.addEventListener("click", clearProductionHistory);
-[els.productionHistorySearch, els.productionHistoryModeFilter, els.productionHistoryPinnedOnly].forEach(el => {
+[els.productionHistorySearch, els.productionHistoryModeFilter, els.productionHistoryPinnedOnly, els.productionHistoryTagFilter].forEach(el => {
   if (el) el.addEventListener("input", renderProductionHistory);
   if (el) el.addEventListener("change", renderProductionHistory);
 });
@@ -1946,6 +2121,7 @@ if (els.clearProductionHistoryFilterBtn) els.clearProductionHistoryFilterBtn.add
   if (els.productionHistorySearch) els.productionHistorySearch.value = "";
   if (els.productionHistoryModeFilter) els.productionHistoryModeFilter.value = "all";
   if (els.productionHistoryPinnedOnly) els.productionHistoryPinnedOnly.checked = false;
+  if (els.productionHistoryTagFilter) els.productionHistoryTagFilter.value = "";
   renderProductionHistory();
   if (els.productionHistorySearch) els.productionHistorySearch.focus();
 });
@@ -2033,12 +2209,13 @@ els.downloadDocsBtn.addEventListener("click", () => {
     idea, date, exportedAt: new Date().toISOString(),
     mode: currentRunMode, providerLabel: currentRunProviderLabel, model: currentRunModel,
     verdict: parseVerdict(documents), conversation, documents,
+    tags: saved ? saved.tags : [],
     usageSummary: buildUsageSummary(usage, agents, getUsagePrices()),
     usageNote: "Session meter total since the last reset, so it can include earlier productions in this session.",
     starLines: formatStarsMarkdown(starLedger)
   });
   downloadText(filename, md, "text/markdown");
-  feed(`<b>Production pack downloaded</b> — ${esc(filename)}: film idea, date, ${currentRunMode === "live" ? "provider/model, " : ""}Judge verdict, conversation, every document in order, usage estimate and any Judge reward stars, in one Markdown file. No API key is ever included.`);
+  feed(`<b>Production pack downloaded</b> — ${esc(filename)}: film idea, date, ${currentRunMode === "live" ? "provider/model, " : ""}Judge verdict, tags (when set), conversation, every document in order, usage estimate and any Judge reward stars, in one Markdown file. No API key is ever included.`);
 });
 els.exportSetupBtn.addEventListener("click", () => {
   /* Only shareable settings are passed in — the API key is never read here. */
@@ -2104,7 +2281,7 @@ if (els.exportHistoryBackupBtn) els.exportHistoryBackupBtn.addEventListener("cli
   if (findSecretFields(backup).length) { chat("Boss", "Backup blocked: a secret-looking field slipped in. Nothing was downloaded."); return; }
   const filename = productionHistoryBackupFilename(backup.exportedAt);
   downloadText(filename, JSON.stringify(backup, null, 2) + "\n", "application/json");
-  feed(`<b>Production history backup downloaded</b> — ${esc(filename)} (${backup.entryCount} past production(s), pins included). <b>No API key included.</b> Import it in Production history on another browser to bring these productions there; history itself is unchanged.`);
+  feed(`<b>Production history backup downloaded</b> — ${esc(filename)} (${backup.entryCount} past production(s), pins and tags included). <b>No API key included.</b> Import it in Production history on another browser to bring these productions there; history itself is unchanged.`);
 });
 if (els.importHistoryBackupInput) els.importHistoryBackupInput.addEventListener("change", async () => {
   const file = els.importHistoryBackupInput.files && els.importHistoryBackupInput.files[0];

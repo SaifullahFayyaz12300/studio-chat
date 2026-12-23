@@ -86,22 +86,26 @@ document window line by line where the provider supports streaming.
   included in the shareable setup export.
 - **Production pack downloads never contain your key.** The pack builder
   picks only known display fields (idea, date, mode, provider label,
-  model name, verdict, conversation, documents, usage estimate, stars);
+  model name, verdict, tags, conversation, documents, usage estimate,
+  stars) — tags are cleaned on the way in, secret-looking ones dropped;
   key/secret/token fields and the custom endpoint are ignored by
   construction, so they cannot reach the downloaded Markdown file.
 - **Production history never contains your key.** Past productions
   (idea, date, Demo/Live mode with provider name, conversation,
-  documents, custom agents and the pinned/favourite flag) are stored
+  documents, custom agents, the pinned/favourite flag and any tags you
+  add) are stored
   only in this browser under their own storage key, capped at 12 with
   pinned entries kept ahead of unpinned ones; secret-looking fields
   are stripped by construction before anything is stored or restored.
-  History — pins included — is deliberately never included in the
+  History — pins and tags included — is deliberately never included in the
   shareable setup export, and importing a setup never touches it.
 - **Production history backup never contains your key.** The separate
   history backup JSON (export/import in the Production history panel,
   for moving past productions between browsers) holds only cleaned
   history entries — idea, date, mode/provider name, conversation,
-  documents, custom agents, verdict, stars and pins; entries are built
+  documents, custom agents, verdict, stars, pins and tags (cleaned:
+  trimmed, de-duplicated, capped, secret-looking tags dropped whole);
+  entries are built
   by picking known fields only, so key/secret/token fields anywhere in
   the input are stripped by construction, and secret-looking fields in
   an imported backup are reported, stripped and ignored. Importing a
@@ -191,13 +195,26 @@ document window line by line where the provider supports streaming.
   Pin/restore/delete/clear are paused while a production is running;
   **Download pack (.md)** is read-only, so it works any time and
   changes neither history nor the documents on screen.
+  **Tags** group productions your way: each entry has a tag box —
+  type short labels comma-separated and **Save tags** to add or edit
+  them, × on a tag chip removes one tag, and clicking a chip filters
+  by it. Tags are cleaned on save (trimmed, de-duplicated
+  case-insensitively, max 8 per production, max 24 characters each,
+  secret-looking tags dropped whole — never paste a key as a tag),
+  shown as chips on the entry, stored only in this browser with the
+  history entry, and they travel in the history backup and in that
+  production's pack download — never in the setup export. Re-running
+  or re-rating a production never wipes its tags. Tagging is paused
+  while a production is running and is local-only.
   **Search / filter history** finds a past production fast: type words
   (every word must match — searched across the film idea, agents,
   document titles and text, conversation, custom agents, Judge verdict
-  PASS/FAIL, provider name and date) and/or limit the list to Demo only
-  or Live only and/or **Pinned only** (search, mode and pinned-only
-  combine — all must pass), with a live "showing X of Y" count and a
-  **Clear search** button that also clears the pinned-only tick.
+  PASS/FAIL, provider name, tags and date) and/or limit the list to
+  Demo only or Live only, **Pinned only** and/or one **Tag** from the
+  dropdown of tags in use (search, mode, pinned-only and tag combine —
+  all must pass), with a live "showing X of Y" count and a
+  **Clear search** button that also clears the pinned-only tick and
+  the tag filter.
   Filtering is view-only — it never deletes, reorders or changes stored
   history, project memory, settings or your key, the search text itself
   is never saved anywhere, and it works in Demo mode with zero network
@@ -210,7 +227,8 @@ document window line by line where the provider supports streaming.
 - **Production pack download** — **⬇ Download production pack (.md)**
   under the document window saves the production on screen as one
   Markdown file: film idea, date, mode, provider and model (captured at
-  run start; Demo packs say no provider), Judge verdict up top,
+  run start; Demo packs say no provider), Judge verdict and any tags
+  set on that production up top,
   conversation, every agent document numbered in production order
   (with any stars awarded), a usage-summary estimate (per agent and
   total, session meter since the last reset, clearly labelled an
@@ -237,7 +255,8 @@ document window line by line where the provider supports streaming.
   **merges instead of replacing** — existing productions stay,
   duplicates are skipped so importing the same backup twice changes
   nothing, a newer copy of a production updates the older one while
-  keeping any pin, and only the max-12 cap trims (oldest unpinned
+  keeping any pin, tags from either copy are kept (union, cleaned and
+  capped), and only the max-12 cap trims (oldest unpinned
   first, pinned kept). The import reports honest counts (new /
   updated / duplicates skipped / dropped by cap) and any
   secret-looking fields it stripped. **Your API key is never included
@@ -290,6 +309,18 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   updates, pins kept, max-12 cap trims oldest unpinned first) with
   honest counts, secret-looking fields stripped and reported, API key
   never included or touched, demo included with zero network.
+- **Done:** tags for production history — add/edit/remove short tags
+  on any past production (comma-separated tag box + Save tags, × on a
+  chip removes one, chips shown on the entry), cleaned everywhere they
+  are read (trimmed, de-duplicated case-insensitively, max 8 tags of
+  24 characters, secret-looking tags dropped whole so a pasted key can
+  never leak as a truncated tag, non-string tag values ignored),
+  filter history by one tag from the dropdown of tags in use or by
+  clicking a chip (combines with word search + Demo/Live + Pinned
+  only, view-only), tags included in the history backup export/import
+  (union on merge, idempotent re-import) and in the production pack
+  download, browser-local only, never the API key, setup export still
+  excludes history and tags, demo included with zero network.
 - **Next:** voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.
