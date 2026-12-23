@@ -44,7 +44,7 @@ let agents = [
 
 const $ = (id) => document.getElementById(id);
 const els = {};
-["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistorySearch","productionHistoryModeFilter","clearProductionHistoryFilterBtn","productionHistoryFilterStatus","productionHistoryList","clearProductionHistoryBtn","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
+["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistorySearch","productionHistoryModeFilter","productionHistoryPinnedOnly","clearProductionHistoryFilterBtn","productionHistoryFilterStatus","productionHistoryList","clearProductionHistoryBtn","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
   .forEach(id => els[id] = $(id));
 
 let running = false, abortController = null;
@@ -545,12 +545,15 @@ function validateProjectMemory(data){
 
 /* HISTORY PURE START — no DOM, no network; unit-testable by extraction.
    Production history: past productions (idea, date, mode, conversation,
-   documents/pack summary, custom agents, Judge verdict) kept newest-first
-   in this browser only, capped so storage stays bounded. Entries are built
-   by picking known fields only (via cleanProjectMemoryFields), so an API
-   key or any secret-looking field can never be stored, and history is
-   deliberately never part of the shareable studio setup export. Demo and
-   live productions are recorded the same way, locally — recording or
+   documents/pack summary, custom agents, Judge verdict) kept pinned-first,
+   then newest-first, in this browser only, capped so storage stays
+   bounded. Pinning marks a favourite: the pinned flag lives in the same
+   browser-local history store, is never part of the shareable studio
+   setup export, and never carries a key. Entries are built by picking
+   known fields only (via cleanProjectMemoryFields), so an API key or any
+   secret-looking field can never be stored, and history is deliberately
+   never part of the shareable studio setup export. Demo and live
+   productions are recorded the same way, locally — recording, pinning or
    restoring history makes zero network requests. */
 const PRODUCTION_HISTORY_SCHEMA = "studio-chat-production-history";
 const PRODUCTION_HISTORY_VERSION = 1;
@@ -567,6 +570,31 @@ function cleanHistoryDate(value){
 function historyCap(value){
   return Number.isInteger(value) && value > 0 ? value : PRODUCTION_HISTORY_CAP;
 }
+/* Pinned is a strict boolean: only a real true pins an entry, so stored
+   junk ("yes", 1, {}, ...) cleans to unpinned instead of pinning by
+   accident. favourite/favorite are accepted as input aliases only; the
+   stored field is always `pinned`. */
+function cleanHistoryPinned(value){
+  return value === true;
+}
+function cleanHistoryPinnedOnly(value){
+  return value === true || value === "pinned";
+}
+/* Pinned first, then newest (updatedAt, then createdAt). */
+function compareHistoryEntries(a, b){
+  return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)
+    || b.updatedAt.localeCompare(a.updatedAt)
+    || b.createdAt.localeCompare(a.createdAt);
+}
+/* Cap behaviour: pinned entries are kept ahead of unpinned ones, so the
+   cap trims the oldest unpinned first and a pinned favourite is not
+   silently evicted while any unpinned entry remains. Only when pinned
+   entries alone fill the whole cap does the oldest pinned fall off —
+   storage stays bounded either way. Input is assumed cleaned; the
+   result is sorted pinned-first, then newest. */
+function applyHistoryCap(entries, cap){
+  return [...entries].sort(compareHistoryEntries).slice(0, historyCap(cap));
+}
 function buildHistoryEntry(input){
   const src = input && typeof input === "object" ? input : {};
   const fields = cleanProjectMemoryFields(src);
@@ -581,6 +609,8 @@ function buildHistoryEntry(input){
     /* Provider label is display text only (e.g. "OpenAI API"); the key that
        was used with it is never read or stored here. */
     providerLabel: mode === "live" ? cleanString(src.providerLabel, 80) : "",
+    pinned: cleanHistoryPinned(src.pinned) || cleanHistoryPinned(src.favourite)
+      || cleanHistoryPinned(src.favorite),
     idea: fields.idea,
     conversation: fields.conversation.slice(-PRODUCTION_HISTORY_CAPS.messages),
     documents: fields.documents.slice(0, PRODUCTION_HISTORY_CAPS.documents)
@@ -611,14 +641,13 @@ function cleanHistoryList(data, cap){
     const entry = cleanHistoryEntry(raw);
     if (entry && !byId.has(entry.id)) byId.set(entry.id, entry);
   });
-  return [...byId.values()]
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt))
-    .slice(0, historyCap(cap));
+  return applyHistoryCap([...byId.values()], cap);
 }
 /* One entry per production: re-recording the same run (each document
-   landing, stars awarded) updates it in place at the front instead of
-   duplicating it, keeps its original date, and the oldest productions
-   fall off past the cap. */
+   landing, stars awarded) updates it in place instead of duplicating
+   it, keeps its original date and its pinned flag (unless the caller
+   passes an explicit boolean), and past the cap the oldest unpinned
+   productions fall off first (see applyHistoryCap). */
 function upsertHistoryEntry(entries, rawEntry, cap){
   const list = cleanHistoryList(entries, cap);
   const entry = finalizeHistoryEntry(buildHistoryEntry(rawEntry));
@@ -630,16 +659,35 @@ function upsertHistoryEntry(entries, rawEntry, cap){
       entry.mode = existing.mode;
       entry.providerLabel = existing.providerLabel;
     }
+    const raw = rawEntry && typeof rawEntry === "object" ? rawEntry : {};
+    if (typeof raw.pinned !== "boolean" && typeof raw.favourite !== "boolean"
+        && typeof raw.favorite !== "boolean")
+      entry.pinned = existing.pinned;
   }
-  return [entry, ...list.filter(e => e.id !== entry.id)].slice(0, historyCap(cap));
+  return applyHistoryCap([entry, ...list.filter(e => e.id !== entry.id)], cap);
 }
 function removeHistoryEntry(entries, id){
   return cleanHistoryList(entries).filter(e => e.id !== cleanString(id, 80));
 }
+/* Pin/unpin one past production. Returns the cleaned, re-sorted list
+   (pinned first, then newest); an unknown id changes nothing. Only the
+   boolean flag changes — dates, documents and order within each group
+   are untouched, and nothing is exported or sent anywhere. */
+function setHistoryPinned(entries, id, pinned){
+  const wanted = cleanString(id, 80);
+  return applyHistoryCap(cleanHistoryList(entries)
+    .map(e => e.id === wanted ? { ...e, pinned: cleanHistoryPinned(pinned) } : e));
+}
+function toggleHistoryPinned(entries, id){
+  const list = cleanHistoryList(entries);
+  const entry = list.find(e => e.id === cleanString(id, 80));
+  return entry ? setHistoryPinned(list, entry.id, !entry.pinned) : list;
+}
 function summarizeHistoryEntry(rawEntry){
   const entry = cleanHistoryEntry(rawEntry);
   if (!entry) return { documentCount: 0, agents: [], titles: [], totalChars: 0,
-    starsAwarded: 0, ratedDocuments: 0, verdict: null, mode: "demo", providerLabel: "" };
+    starsAwarded: 0, ratedDocuments: 0, verdict: null, mode: "demo", providerLabel: "",
+    pinned: false };
   const agents = [], titles = [];
   let totalChars = 0, starsAwarded = 0, ratedDocuments = 0;
   entry.documents.forEach(d => {
@@ -650,7 +698,7 @@ function summarizeHistoryEntry(rawEntry){
   });
   return { documentCount: entry.documents.length, agents, titles, totalChars,
     starsAwarded, ratedDocuments, verdict: entry.verdict,
-    mode: entry.mode, providerLabel: entry.providerLabel };
+    mode: entry.mode, providerLabel: entry.providerLabel, pinned: entry.pinned };
 }
 function historySummaryText(rawEntry){
   const s = summarizeHistoryEntry(rawEntry);
@@ -681,35 +729,41 @@ function historyEntrySearchText(rawEntry){
   const entry = cleanHistoryEntry(rawEntry);
   if (!entry) return "";
   const parts = [entry.idea, entry.mode, entry.providerLabel, entry.verdict || "",
-    entry.createdAt, entry.createdAt.slice(0, 10)];
+    entry.createdAt, entry.createdAt.slice(0, 10),
+    entry.pinned ? "pinned favourite favorite" : ""];
   entry.documents.forEach(d => parts.push(d.agent, d.title, d.text));
   entry.conversation.forEach(m => parts.push(m.who, m.text));
   entry.customAgents.forEach(a => parts.push(a.name, a.role, a.label));
   return parts.join("\n").toLowerCase();
 }
-function matchesHistoryFilter(rawEntry, query, mode){
+function matchesHistoryFilter(rawEntry, query, mode, pinnedOnly){
   const entry = cleanHistoryEntry(rawEntry);
   if (!entry) return false;
   const wanted = cleanHistoryFilterMode(mode);
   if (wanted !== "all" && entry.mode !== wanted) return false;
+  if (cleanHistoryPinnedOnly(pinnedOnly) && !entry.pinned) return false;
   const terms = historySearchTerms(query);
   if (!terms.length) return true;
   const haystack = historyEntrySearchText(entry);
   return terms.every(term => haystack.includes(term));
 }
-/* Filtered view keeps the stored newest-first order and the cap; the
+/* Filtered view keeps the stored pinned-first, then newest order and the
+   cap; search, mode and pinned-only combine (all must pass), and the
    underlying history list is returned untouched when nothing is filtered. */
-function filterProductionHistory(entries, query, mode){
-  return cleanHistoryList(entries).filter(entry => matchesHistoryFilter(entry, query, mode));
+function filterProductionHistory(entries, query, mode, pinnedOnly){
+  return cleanHistoryList(entries)
+    .filter(entry => matchesHistoryFilter(entry, query, mode, pinnedOnly));
 }
-function historyFilterStatusText(total, shown, query, mode){
+function historyFilterStatusText(total, shown, query, mode, pinnedOnly){
   const terms = historySearchTerms(query);
   const wanted = cleanHistoryFilterMode(mode);
+  const pinned = cleanHistoryPinnedOnly(pinnedOnly);
   if (!total) return "Nothing to search yet — past productions will appear here.";
-  if (!terms.length && wanted === "all")
-    return `Showing all ${total} past production(s). Search words must all match (idea, agents, documents, chat, verdict or date).`;
+  if (!terms.length && wanted === "all" && !pinned)
+    return `Showing all ${total} past production(s), pinned first. Search words must all match (idea, agents, documents, chat, verdict or date).`;
   const what = [terms.length ? `matching "${terms.join(" ")}"` : "",
-    wanted !== "all" ? (wanted === "live" ? "Live only" : "Demo only") : ""].filter(Boolean).join(", ");
+    wanted !== "all" ? (wanted === "live" ? "Live only" : "Demo only") : "",
+    pinned ? "Pinned only" : ""].filter(Boolean).join(", ");
   return shown
     ? `Showing ${shown} of ${total} past production(s) ${what}. Clear the search to see them all — filtering never deletes or changes history.`
     : `No past productions ${what} (0 of ${total} shown). Clear the search to see them all — nothing was deleted.`;
@@ -1343,11 +1397,12 @@ function restoreProjectMemory(){
 }
 
 /* ---------- production history (browser only, never the API key) ----------
-   Past productions under their own browser-local key, newest first, capped
-   at PRODUCTION_HISTORY_CAP. History is never included in the shareable
-   setup export, importing a setup never touches it, and recording,
-   restoring or deleting entries is local-only — demo mode still makes
-   zero network requests. */
+   Past productions under their own browser-local key, pinned first then
+   newest, capped at PRODUCTION_HISTORY_CAP (pinned kept ahead of
+   unpinned when the cap trims). History — pinned flags included — is
+   never included in the shareable setup export, importing a setup never
+   touches it, and recording, pinning, restoring or deleting entries is
+   local-only — demo mode still makes zero network requests. */
 function loadProductionHistory(){
   try { productionHistory = cleanHistoryList(JSON.parse(localStorage.getItem(PRODUCTION_HISTORY_KEY) || "null")); }
   catch(e) { productionHistory = []; }
@@ -1365,7 +1420,9 @@ function saveProductionHistory(){
         els.productionHistoryStatus.textContent = "Production history could not be saved in this browser (storage full or blocked). Documents on screen are unaffected — download the pack to keep them.";
         return false;
       }
-      entries = entries.slice(0, -1); /* drop the oldest and retry */
+      /* Drop the last entry and retry: pinned sort first, so this is the
+         oldest unpinned (or the oldest pinned if every entry is pinned). */
+      entries = entries.slice(0, -1);
     }
   }
 }
@@ -1375,29 +1432,33 @@ function renderProductionHistory(){
      memory, settings or the saved key, and the search text is not saved. */
   const query = els.productionHistorySearch ? els.productionHistorySearch.value : "";
   const mode = els.productionHistoryModeFilter ? els.productionHistoryModeFilter.value : "all";
-  const visible = filterProductionHistory(productionHistory, query, mode);
+  const pinnedOnly = els.productionHistoryPinnedOnly ? els.productionHistoryPinnedOnly.checked : false;
+  const visible = filterProductionHistory(productionHistory, query, mode, pinnedOnly);
+  const pinnedCount = productionHistory.filter(e => e.pinned).length;
   els.productionHistoryStatus.textContent = productionHistory.length
-    ? `${productionHistory.length} past production(s) saved in this browser only (newest first, max ${PRODUCTION_HISTORY_CAP} kept — older ones fall off). Restore puts one back on screen; your API key is never stored here and history is never in the setup export.`
-    : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Your API key is never stored here and history is never in the setup export.`;
+    ? `${productionHistory.length} past production(s) saved in this browser only (${pinnedCount} pinned; pinned first, then newest, max ${PRODUCTION_HISTORY_CAP} kept — the cap drops the oldest unpinned first, so pinned favourites stay; if all ${PRODUCTION_HISTORY_CAP} are pinned, unpin or delete one to make room for new productions). Pin keeps a favourite at the top; Restore puts one back on screen; your API key is never stored here and history (pins included) is never in the setup export.`
+    : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Pin a favourite to keep it at the top and safe from the cap. Your API key is never stored here and history is never in the setup export.`;
   if (els.productionHistoryFilterStatus)
     els.productionHistoryFilterStatus.textContent =
-      historyFilterStatusText(productionHistory.length, visible.length, query, mode);
+      historyFilterStatusText(productionHistory.length, visible.length, query, mode, pinnedOnly);
   if (els.clearProductionHistoryFilterBtn)
     els.clearProductionHistoryFilterBtn.disabled =
-      !historySearchTerms(query).length && cleanHistoryFilterMode(mode) === "all";
+      !historySearchTerms(query).length && cleanHistoryFilterMode(mode) === "all" && !pinnedOnly;
   els.clearProductionHistoryBtn.disabled = running || !productionHistory.length;
   els.productionHistoryList.innerHTML = (visible.length ? visible.map(entry => {
     const idea = entry.idea.length > 160 ? entry.idea.slice(0, 157) + "…" : entry.idea;
     const summary = summarizeHistoryEntry(entry);
     return `
-    <div class="history-row">
+    <div class="history-row${entry.pinned ? " pinned" : ""}">
       <div class="history-main">
         <strong>${esc(idea || "(no idea text)")}</strong>
         <span>${esc(new Date(entry.createdAt).toLocaleString())} · ${esc(historySummaryText(entry))}${entry.id === currentRunId ? " · on screen now" : ""}</span>
         ${summary.titles.length ? `<span>Pack: ${esc(summary.titles.join(" · "))}</span>` : ""}
       </div>
+      ${entry.pinned ? `<span class="history-pinned">📌 PINNED</span>` : ""}
       <span class="history-mode ${entry.mode}">${entry.mode === "live" ? "LIVE" : "DEMO"}</span>
       <span class="history-btns">
+        <button class="history-pin-btn" data-history-pin="${esc(entry.id)}" aria-pressed="${entry.pinned ? "true" : "false"}" title="${entry.pinned ? "Unpin this favourite" : "Pin this favourite to the top"}" ${running ? "disabled" : ""}>${entry.pinned ? "Unpin" : "Pin"}</button>
         <button data-history-restore="${esc(entry.id)}" ${running ? "disabled" : ""}>Restore</button>
         <button data-history-delete="${esc(entry.id)}" ${running ? "disabled" : ""}>Delete</button>
       </span>
@@ -1405,6 +1466,8 @@ function renderProductionHistory(){
   }).join("") : (productionHistory.length
     ? `<p class="hint history-empty">No past productions match this search/filter. Clear the search to see all ${productionHistory.length} — filtering never deletes anything.</p>`
     : ""));
+  els.productionHistoryList.querySelectorAll("[data-history-pin]").forEach(btn =>
+    btn.addEventListener("click", () => toggleHistoryEntryPin(btn.dataset.historyPin)));
   els.productionHistoryList.querySelectorAll("[data-history-restore]").forEach(btn =>
     btn.addEventListener("click", () => restoreHistoryEntry(btn.dataset.historyRestore)));
   els.productionHistoryList.querySelectorAll("[data-history-delete]").forEach(btn =>
@@ -1412,7 +1475,7 @@ function renderProductionHistory(){
 }
 function guardHistoryEdit(){
   if (!running) return false;
-  chat("Boss", "Stop the production before restoring, deleting or clearing production history.");
+  chat("Boss", "Stop the production before pinning, restoring, deleting or clearing production history.");
   return true;
 }
 /* Record (or update) the production on screen. Called as each document
@@ -1427,6 +1490,7 @@ function recordProductionHistory(idea){
     updatedAt: new Date().toISOString(),
     mode: currentRunMode || (existing ? existing.mode : (isDemo() ? "demo" : "live")),
     providerLabel: currentRunProviderLabel || (existing ? existing.providerLabel : ""),
+    pinned: existing ? existing.pinned : false,
     idea: idea || currentIdea || els.ideaInput.value,
     conversation, documents,
     customAgents: agents.filter(a => !a.builtin)
@@ -1443,6 +1507,20 @@ function syncCurrentHistoryEntry(){
   currentRunMode = existing.mode;
   currentRunProviderLabel = existing.providerLabel;
   recordProductionHistory(currentIdea || els.ideaInput.value);
+}
+/* Pin/unpin a favourite: flag only, saved in the same browser-local
+   history store — never in the setup export, never a key, no network. */
+function toggleHistoryEntryPin(id){
+  if (guardHistoryEdit()) return;
+  const entry = productionHistory.find(e => e.id === id);
+  if (!entry) { renderProductionHistory(); return; }
+  productionHistory = toggleHistoryPinned(productionHistory, id);
+  saveProductionHistory();
+  renderProductionHistory();
+  const nowPinned = productionHistory.find(e => e.id === id);
+  feed(nowPinned && nowPinned.pinned
+    ? `<b>Production pinned</b> — ${esc(new Date(entry.createdAt).toLocaleString())}, ${esc(historySummaryText(entry))}. Pinned favourites stay at the top of production history and are kept ahead of unpinned ones when the max-${PRODUCTION_HISTORY_CAP} cap trims. Saved only in this browser; pins are never in the setup export.`
+    : `<b>Production unpinned</b> — ${esc(new Date(entry.createdAt).toLocaleString())}, ${esc(historySummaryText(entry))}. It is back in newest-first order and can fall off when the max-${PRODUCTION_HISTORY_CAP} cap trims. Documents on screen, project memory and your saved key are untouched.`);
 }
 function restoreHistoryEntry(id){
   if (guardHistoryEdit()) return;
@@ -1558,7 +1636,7 @@ async function runProduction(){
     els.runBtn.disabled = false; els.stopBtn.disabled = true;
     renderCosts();
     renderProductionHistory();
-    if (documents.length) feed(`<b>Saved to production history</b> — ${productionHistory.length} past production(s) kept in this browser (max ${PRODUCTION_HISTORY_CAP}, newest first). Restore or delete them from the left panel. No API key is stored in history, and history is never included in the setup export.`);
+    if (documents.length) feed(`<b>Saved to production history</b> — ${productionHistory.length} past production(s) kept in this browser (max ${PRODUCTION_HISTORY_CAP}, pinned first then newest). Pin a favourite, or restore or delete them, from the left panel. No API key is stored in history, and history is never included in the setup export.`);
   }
 }
 
@@ -1592,13 +1670,14 @@ els.clearProjectMemoryBtn.addEventListener("click", () => {
   feed("<b>Project memory cleared</b> from this browser. The documents on screen stay until you run a new production" + (running ? ", and the running production will save again when its next document finishes." : "."));
 });
 els.clearProductionHistoryBtn.addEventListener("click", clearProductionHistory);
-[els.productionHistorySearch, els.productionHistoryModeFilter].forEach(el => {
+[els.productionHistorySearch, els.productionHistoryModeFilter, els.productionHistoryPinnedOnly].forEach(el => {
   if (el) el.addEventListener("input", renderProductionHistory);
   if (el) el.addEventListener("change", renderProductionHistory);
 });
 if (els.clearProductionHistoryFilterBtn) els.clearProductionHistoryFilterBtn.addEventListener("click", () => {
   if (els.productionHistorySearch) els.productionHistorySearch.value = "";
   if (els.productionHistoryModeFilter) els.productionHistoryModeFilter.value = "all";
+  if (els.productionHistoryPinnedOnly) els.productionHistoryPinnedOnly.checked = false;
   renderProductionHistory();
   if (els.productionHistorySearch) els.productionHistorySearch.focus();
 });

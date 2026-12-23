@@ -86,11 +86,12 @@ document window line by line where the provider supports streaming.
   included in the shareable setup export.
 - **Production history never contains your key.** Past productions
   (idea, date, Demo/Live mode with provider name, conversation,
-  documents and custom agents) are stored only in this browser under
-  their own storage key, capped at the 12 most recent; secret-looking
-  fields are stripped by construction before anything is stored or
-  restored. History is deliberately never included in the shareable
-  setup export, and importing a setup never touches it.
+  documents, custom agents and the pinned/favourite flag) are stored
+  only in this browser under their own storage key, capped at 12 with
+  pinned entries kept ahead of unpinned ones; secret-looking fields
+  are stripped by construction before anything is stored or restored.
+  History — pins included — is deliberately never included in the
+  shareable setup export, and importing a setup never touches it.
 
 ## Features in Phase 2
 
@@ -156,24 +157,34 @@ document window line by line where the provider supports streaming.
   updated in place, never duplicated): film idea, date, mode (Demo, or
   Live with the provider name), conversation, documents/pack summary
   (document titles, agents, Judge verdict, stars awarded) and custom
-  agents. The list is newest first and capped at 12 past productions —
-  older ones fall off, and sizes are capped per entry. **Restore**
+  agents. The list is pinned first, then newest, and capped at 12 past
+  productions — sizes are capped per entry. **Pin / Unpin** marks a
+  favourite: pinned productions sort to the top (newest pinned first)
+  and are kept ahead of unpinned ones when the cap trims, so the oldest
+  unpinned fall off first and a pinned favourite is not silently
+  evicted while any unpinned entry remains; only if pinned entries
+  alone fill all 12 slots does the oldest pinned fall off (unpin or
+  delete one to make room for new productions). The pinned flag is
+  stored in the same browser-local history store, cleaned to a strict
+  boolean, and is never in the setup export. **Restore**
   puts a past production back on screen (idea, chat and documents,
   missing custom agents brought back, Judge stamp shown) and makes it
   the project restored next visit, without changing your settings or
   saved key and without reordering history; **Delete** removes one
   entry and **Clear all history** removes them all, leaving the
   documents on screen, project memory, stars and your key untouched.
-  Restore/delete/clear are paused while a production is running.
+  Pin/restore/delete/clear are paused while a production is running.
   **Search / filter history** finds a past production fast: type words
   (every word must match — searched across the film idea, agents,
   document titles and text, conversation, custom agents, Judge verdict
   PASS/FAIL, provider name and date) and/or limit the list to Demo only
-  or Live only, with a live "showing X of Y" count and a **Clear
-  search** button. Filtering is view-only — it never deletes, reorders
-  or changes stored history, project memory, settings or your key, the
-  search text itself is never saved anywhere, and it works in Demo mode
-  with zero network requests.
+  or Live only and/or **Pinned only** (search, mode and pinned-only
+  combine — all must pass), with a live "showing X of Y" count and a
+  **Clear search** button that also clears the pinned-only tick.
+  Filtering is view-only — it never deletes, reorders or changes stored
+  history, project memory, settings or your key, the search text itself
+  is never saved anywhere, and it works in Demo mode with zero network
+  requests. Pinning/unpinning is likewise local-only.
   History is stored only in this browser under its own storage key,
   restored text is escaped (never injected as HTML), **your API key is
   never stored in it**, it is **never included in the setup export**,
@@ -211,6 +222,7 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
 - **Done:** custom agents — add/edit/remove your own named agents (name, role, system prompt, emoji-free label badge + colour, thinking level, in-run toggle, move up/down order), browser-local only, in setup export/import and project-memory restore, with a sample Sound agent and demo sample documents (zero network).
 - **Done:** production history — past productions (idea, date, Demo/Live mode, documents/pack summary) saved browser-local only, capped at 12, with restore + delete + clear-all, never storing the API key and never in the setup export, demo included with zero network.
 - **Done:** production history search/filter — word search (all words must match) across idea, agents, documents, chat, verdict, provider and date, plus Demo-only/Live-only filter, showing-X-of-Y count and clear-search; view-only, search text never saved, browser-local, demo included with zero network.
+- **Done:** pin/favourite production history — pin/unpin a past production, pinned sort first (then newest) with a PINNED badge, Pinned-only filter combining with search + Demo/Live, pinned flag persisted browser-local in the history store (strict-boolean cleaned, secret fields still stripped, never in the setup export, never a key), cap keeps pinned ahead of unpinned (oldest pinned only falls off if pins alone fill all 12), demo included with zero network.
 - **Next:** voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.
