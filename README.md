@@ -91,9 +91,10 @@ document window line by line where the provider supports streaming.
   key/secret/token fields and the custom endpoint are ignored by
   construction, so they cannot reach the downloaded Markdown file.
 - **Production history never contains your key.** Past productions
-  (idea, date, Demo/Live mode with provider name, conversation,
-  documents, custom agents, the pinned/favourite flag and any tags you
-  add) are stored
+  (idea, date, Demo/Live mode with provider name and, for Live runs,
+  the model name and that production's estimated token usage,
+  conversation, documents, custom agents, the pinned/favourite flag
+  and any tags you add) are stored
   only in this browser under their own storage key, capped at 12 with
   pinned entries kept ahead of unpinned ones; secret-looking fields
   are stripped by construction before anything is stored or restored.
@@ -111,6 +112,14 @@ document window line by line where the provider supports streaming.
   an imported backup are reported, stripped and ignored. Importing a
   backup never overwrites or clears the key saved in your browser and
   never touches settings, project memory or the documents on screen.
+
+- **Production comparison never contains your key.** Comparing two
+  past productions reads only cleaned history entries (known fields
+  only; secret-looking provider/model/tag values dropped whole,
+  secret-looking tokens in display text redacted) and builds its
+  summary field by field, so key/secret/token fields anywhere in the
+  input cannot surface. The compare selection is never stored or
+  exported.
 
 ## Features in Phase 2
 
@@ -215,10 +224,53 @@ document window line by line where the provider supports streaming.
   all must pass), with a live "showing X of Y" count and a
   **Clear search** button that also clears the pinned-only tick and
   the tag filter.
-  Filtering is view-only — it never deletes, reorders or changes stored
+  Filtering is view-only — it never deletes or changes stored
   history, project memory, settings or your key, the search text itself
   is never saved anywhere, and it works in Demo mode with zero network
   requests. Pinning/unpinning is likewise local-only.
+  **Sort history** reorders what is shown: **Pinned first** (the stored
+  order, the default), **Newest first**, **Oldest first**, **Judge
+  verdict** (PASS, then FAIL, then not recorded), **Most documents** or
+  **Longest idea**. Sorting combines with search, Demo/Live,
+  Pinned-only and tag (filters pick the set, sort orders it).
+  Newest/Oldest are pure date order — a pinned favourite keeps its
+  PINNED badge but not the top slot, so use Pinned first or Pinned only
+  to keep favourites on top — while verdict/documents/idea sorts keep
+  pinned productions ahead inside each group, then newest. Sorting is
+  view-only: the sort choice lives only in the dropdown and is never
+  stored in history, the history backup or the setup export (never a
+  key), the stored pinned-first order and the max-12 cap are unchanged,
+  entries are cleaned before sorting so secret-looking fields cannot
+  surface, and **Clear search** also resets the sort to Pinned first.
+  **History summary** totals the productions currently shown — total,
+  Demo vs Live, pinned, tagged (with distinct-tag count), Judge
+  PASS/FAIL/not-recorded with pass rate, provider and model
+  breakdowns, top tags, document count, estimated tokens total (only
+  from productions that recorded usage; older ones count as not
+  recorded, never invented) and date range — and while a search/filter
+  is active it also gives the all-history totals separately, so
+  shown vs all is never confused. Live productions now record their
+  model name and per-production estimated usage (session-meter delta
+  for that run, chars ÷ 4) so the summary and history packs can show
+  them; Demo productions record neither. Stats are computed locally
+  from cleaned history only (secret-looking provider/model/tag values
+  are dropped whole), are never stored or exported, and the setup
+  export still excludes history entirely.
+  **Compare productions** puts any two past productions side by
+  side: press **Compare** on two entries (picking a third replaces
+  the oldest pick, **Clear comparison** resets) to see each idea,
+  date, mode/provider/model, Judge verdict and tags, plus the
+  differences — verdict same/different, document and character
+  counts, stars awarded, estimated usage (a delta only when both
+  productions recorded usage, never invented), shared vs unique
+  tags, agents, document titles and custom agents, idea wording
+  overlap (shared distinct words) and how many days apart they were
+  made. Comparing is read-only and works while a production runs;
+  the selection is view-only (never stored or exported), it is
+  computed locally from cleaned history only with secret-looking
+  provider/model/tag values dropped and secret-looking tokens in
+  display text redacted — **never your API key** — and the setup
+  export still excludes history entirely.
   History is stored only in this browser under its own storage key,
   restored text is escaped (never injected as HTML), **your API key is
   never stored in it**, it is **never included in the setup export**,
@@ -237,8 +289,10 @@ document window line by line where the provider supports streaming.
   `studio-chat-lighthouse-keeper-2026-12-23.md` (accents folded, capped
   length, `production` fallback). Every entry in Production history
   also has its own **Download pack (.md)** button, so a past production
-  can be downloaded without restoring it — history stores no model or
-  usage, so its pack honestly omits them instead of inventing values.
+  can be downloaded without restoring it — its pack includes the model
+  and estimated usage only when that production recorded them (older
+  entries stored neither, so theirs honestly omits them instead of
+  inventing values).
   **Your API key is never included** (nor your endpoint): the builder
   picks only known display fields and ignores key/secret/token fields
   by construction. Downloading is a local Blob, so Demo mode still
@@ -321,6 +375,37 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   (union on merge, idempotent re-import) and in the production pack
   download, browser-local only, never the API key, setup export still
   excludes history and tags, demo included with zero network.
+- **Done:** production history summary/stats — a History summary
+  panel in Production history totalling the productions shown (total,
+  Demo vs Live, pinned, tagged, Judge verdict breakdown with pass
+  rate, provider/model breakdowns, top tags, documents, estimated
+  tokens total when usage was recorded, date range), with separate
+  all-history totals while a filter is active so shown vs all is
+  clear; Live productions now record model + per-production estimated
+  usage (meter delta) in browser-local history for the stats and
+  history packs, secret-looking provider/model/tag values dropped
+  whole, empty history handled honestly, setup export still excludes
+  history, demo included with zero network.
+- **Done:** compare two past productions — Compare button on each
+  history entry (pick two, third pick replaces the oldest, clear
+  resets) with a side-by-side panel: idea/date/mode/provider/model/
+  verdict/tags per production plus verdict same/different, document/
+  character/star deltas, estimated-usage delta only when both
+  recorded usage, shared vs unique tags/agents/titles/custom
+  agents, idea wording overlap and days apart; selection view-only
+  (never stored/exported), computed locally from cleaned history
+  with secret-looking values dropped/redacted, never the API key,
+  setup export still excludes history, demo included with zero
+  network.
+- **Done:** production history sorting — Sort dropdown (Pinned first
+  default/stored order, Newest, Oldest, Judge verdict PASS→FAIL→not
+  recorded, Most documents, Longest idea) combining with word search +
+  Demo/Live + Pinned only + tag filters; Newest/Oldest are pure date
+  order (pinned badge kept, top slot not), other sorts keep pinned
+  ahead inside each group then newest, deterministic tie-breaks;
+  view-only (sort choice never stored in history/backup/setup export,
+  stored order and cap unchanged, cleaned entries only, never the API
+  key), Clear search resets sort, demo included with zero network.
 - **Next:** voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.

@@ -44,7 +44,7 @@ let agents = [
 
 const $ = (id) => document.getElementById(id);
 const els = {};
-["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistorySearch","productionHistoryModeFilter","productionHistoryPinnedOnly","productionHistoryTagFilter","clearProductionHistoryFilterBtn","productionHistoryFilterStatus","productionHistoryList","clearProductionHistoryBtn","exportHistoryBackupBtn","importHistoryBackupInput","importHistoryBackupStatus","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
+["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistorySearch","productionHistoryModeFilter","productionHistoryPinnedOnly","productionHistoryTagFilter","productionHistorySort","clearProductionHistoryFilterBtn","productionHistoryFilterStatus","productionHistoryStats","productionHistoryCompare","productionHistoryList","clearProductionHistoryBtn","exportHistoryBackupBtn","importHistoryBackupInput","importHistoryBackupStatus","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
   .forEach(id => els[id] = $(id));
 
 let running = false, abortController = null;
@@ -57,9 +57,11 @@ let currentIdea = "";
 let productionHistory = []; // cleaned past productions, browser-local (see PRODUCTION_HISTORY_KEY)
 let currentRunMode = ""; // "demo" | "live" for the production on screen, captured at run start
 let currentRunProviderLabel = ""; // display label only, never a key
-let currentRunModel = ""; // model name captured at run start, for the pack; never a key
+let currentRunModel = ""; // model name captured at run start, for the pack/history stats; never a key
+let usageBaseline = {}; // session-meter snapshot at run start, for per-production usage
 let starsUnlocked = false; // true once Judge's document has landed
 let editingCustomAgentId = null; // custom agent loaded into the form, or null when adding
+let historyCompareSelection = []; // up to 2 history ids picked for comparison; view-only, never stored
 
 function esc(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function sleep(ms){ return new Promise(r => setTimeout(r, ms)); }
@@ -86,6 +88,22 @@ function usageEntryTokens(entry){
 function usageEntryCost(entry, prices){
   const t = usageEntryTokens(entry);
   return (t.input / 1e6) * prices.input + (t.output / 1e6) * prices.output;
+}
+/* Per-production usage from the session meter: current counts minus the
+   snapshot taken when the run started, clamped at zero (a meter reset
+   mid-run can never produce negative usage). Pure; no prices, no key. */
+function usageDelta(current, baseline){
+  const cur = current && typeof current === "object" ? current : {};
+  const base = baseline && typeof baseline === "object" ? baseline : {};
+  const out = {};
+  Object.keys(cur).forEach(id => {
+    const c = cur[id] && typeof cur[id] === "object" ? cur[id] : {};
+    const b = base[id] && typeof base[id] === "object" ? base[id] : {};
+    const inputChars = Math.max(0, (Number(c.inputChars) || 0) - (Number(b.inputChars) || 0));
+    const outputChars = Math.max(0, (Number(c.outputChars) || 0) - (Number(b.outputChars) || 0));
+    if (inputChars || outputChars) out[id] = { inputChars, outputChars };
+  });
+  return out;
 }
 /* USAGE PURE END */
 
@@ -603,8 +621,11 @@ function buildMarkdownPack(input){
   const date = cleanPackDate(src.date) || cleanPackDate(src.createdAt) || cleanPackDate(src.productionDate);
   const exportedAt = cleanPackDate(src.exportedAt);
   const mode = src.mode === "live" ? "live" : src.mode === "demo" ? "demo" : "";
-  const providerLabel = cleanPackLine(src.providerLabel || src.provider, 80);
-  const model = mode === "demo" ? "" : cleanPackLine(src.model, 200);
+  const rawProvider = cleanPackLine(src.providerLabel || src.provider, 80);
+  const providerLabel = rawProvider && !isSecretLookingTag(rawProvider) ? rawProvider : "";
+  const rawModel = mode === "demo" ? "" : cleanPackLine(src.model, 200);
+  const model = rawModel && !SECRET_FIELD.test(rawModel) && !SECRET_TAG.test(rawModel)
+    && !SECRET_TAG_VALUE.test(rawModel) ? rawModel : "";
   const verdict = parseVerdict(docs.map(d => ({ text: String((d && d.text) || "") })), src.verdict);
   const tags = cleanProductionTags(src.tags);
   const lines = ["# Studio Chat — Production Pack", "", "## Film idea", "",
@@ -646,12 +667,17 @@ function buildMarkdownPack(input){
 }
 function buildProductionPack(input){ return buildMarkdownPack(input); }
 /* Map a saved history entry to pack input, picking known fields only.
-   History stores no model or usage, so none is invented for its pack. */
+   Model/usage ride along only when the cleaned entry really recorded
+   them (older entries have neither, and none is invented). */
 function productionPackInputFromHistory(entry, exportedAt){
   const src = entry && typeof entry === "object" ? entry : {};
   return {
     idea: src.idea, date: src.createdAt, exportedAt,
-    mode: src.mode, providerLabel: src.providerLabel, verdict: src.verdict,
+    mode: src.mode,
+    providerLabel: src.mode === "live" ? cleanHistoryProviderLabel(src.providerLabel) : "",
+    verdict: src.verdict,
+    model: src.mode === "live" ? cleanHistoryModel(src.model) : "",
+    usageSummary: cleanPackUsageSummary(src.usageSummary),
     tags: cleanProductionTags(src.tags),
     conversation: src.conversation, documents: src.documents
   };
@@ -760,6 +786,21 @@ function cleanHistoryPinned(value){
 function cleanHistoryPinnedOnly(value){
   return value === true || value === "pinned";
 }
+/* Provider/model are display labels for history stats and packs, never
+   credentials: secret-looking values are dropped whole (a pasted key in
+   a poisoned backup can never surface as a "provider" or "model"), and
+   Demo entries never carry either. Model names may be long
+   provider/model strings, so the tag length heuristic is not applied. */
+function cleanHistoryProviderLabel(value){
+  const label = cleanString(value, 80).replace(/\s+/g, " ").trim();
+  return label && !isSecretLookingTag(label) ? label : "";
+}
+function cleanHistoryModel(value){
+  const model = cleanString(value, 200).replace(/\s+/g, " ").trim();
+  if (!model || SECRET_FIELD.test(model) || SECRET_TAG.test(model)
+      || SECRET_TAG_VALUE.test(model)) return "";
+  return model;
+}
 /* Pinned first, then newest (updatedAt, then createdAt). */
 function compareHistoryEntries(a, b){
   return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)
@@ -788,7 +829,12 @@ function buildHistoryEntry(input){
     mode,
     /* Provider label is display text only (e.g. "OpenAI API"); the key that
        was used with it is never read or stored here. */
-    providerLabel: mode === "live" ? cleanString(src.providerLabel, 80) : "",
+    providerLabel: mode === "live" ? cleanHistoryProviderLabel(src.providerLabel) : "",
+    model: mode === "live" ? cleanHistoryModel(src.model) : "",
+    /* Estimated tokens for this production only (chars/4, same heuristic
+       as the meter), cleaned to known numeric fields; null when the
+       entry recorded none (older entries, poisoned input). */
+    usageSummary: cleanPackUsageSummary(src.usageSummary || src.usage),
     pinned: cleanHistoryPinned(src.pinned) || cleanHistoryPinned(src.favourite)
       || cleanHistoryPinned(src.favorite),
     tags: cleanProductionTags(src.tags),
@@ -848,6 +894,10 @@ function upsertHistoryEntry(entries, rawEntry, cap){
        caller explicitly passes a tag list — an explicit empty list
        clears them, an absent one keeps the user's labels. */
     if (!("tags" in raw)) entry.tags = existing.tags;
+    /* Model/usage survive re-recording (stars, restore) when the caller
+       does not supply fresh ones, so stats never lose recorded data. */
+    if (!entry.model) entry.model = existing.model;
+    if (!entry.usageSummary) entry.usageSummary = existing.usageSummary;
   }
   return applyHistoryCap([entry, ...list.filter(e => e.id !== entry.id)], cap);
 }
@@ -963,6 +1013,8 @@ function cleanHistoryBackupEntries(list){
     duplicates += 1;
     const newer = entry.updatedAt > existing.updatedAt ? entry : existing;
     byId.set(entry.id, { ...newer, pinned: existing.pinned || entry.pinned,
+      model: newer.model || existing.model || entry.model,
+      usageSummary: newer.usageSummary || existing.usageSummary || entry.usageSummary,
       tags: mergeProductionTags(existing.tags, entry.tags) });
   });
   return { entries: [...byId.values()], invalid, duplicates };
@@ -1032,6 +1084,8 @@ function mergeProductionHistoryBackup(existing, incoming){
     if (entry.updatedAt > current.updatedAt) {
       byId.set(entry.id, { ...entry,
         createdAt: current.createdAt < entry.createdAt ? current.createdAt : entry.createdAt,
+        model: entry.model || current.model,
+        usageSummary: entry.usageSummary || current.usageSummary,
         pinned: current.pinned || entry.pinned, tags: mergedTags });
       updated += 1;
     } else if ((entry.pinned && !current.pinned)
@@ -1104,25 +1158,336 @@ function matchesHistoryFilter(rawEntry, query, mode, pinnedOnly, tag){
 /* Filtered view keeps the stored pinned-first, then newest order and the
    cap; search, mode and pinned-only combine (all must pass), and the
    underlying history list is returned untouched when nothing is filtered. */
-function filterProductionHistory(entries, query, mode, pinnedOnly, tag){
-  return cleanHistoryList(entries)
-    .filter(entry => matchesHistoryFilter(entry, query, mode, pinnedOnly, tag));
+function filterProductionHistory(entries, query, mode, pinnedOnly, tag, sort){
+  return sortProductionHistory(cleanHistoryList(entries)
+    .filter(entry => matchesHistoryFilter(entry, query, mode, pinnedOnly, tag)), sort);
 }
-function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag){
+/* Sorting is a view over cleaned history only, exactly like search/filter:
+   it reorders a copy for display and never mutates, stores or exports
+   anything — the sort choice itself is kept only in the Sort dropdown,
+   never in history, the history backup or the setup export, and there is
+   no key anywhere near it (entries are cleaned first, known fields only,
+   so a poisoned sort/key field in the input is dropped by construction).
+   Stored order stays pinned-first, then newest (compareHistoryEntries),
+   which is also the default "pinned" sort and the cap order. Other sorts
+   are honest about pins: "newest"/"oldest" are pure date order (a pinned
+   favourite keeps its badge but not the top slot — pick Pinned first or
+   tick Pinned only for that), while verdict/documents/idea sorts break
+   ties pinned-first, then newest, so favourites still surface inside
+   each group. Every sort ends in an id tie-break, so equal entries have
+   one stable, repeatable order. */
+const HISTORY_SORTS = ["pinned", "newest", "oldest", "verdict", "documents", "idea"];
+const HISTORY_SORT_LABELS = { pinned: "Pinned first", newest: "Newest first",
+  oldest: "Oldest first", verdict: "Judge verdict (PASS first)",
+  documents: "Most documents", idea: "Longest idea" };
+function cleanHistorySort(value){
+  return HISTORY_SORTS.includes(value) ? value : "pinned";
+}
+function historySortLabel(value){
+  return HISTORY_SORT_LABELS[cleanHistorySort(value)];
+}
+function historyVerdictRank(entry){
+  return entry.verdict === "PASS" ? 0 : entry.verdict === "FAIL" ? 1 : 2;
+}
+function compareHistoryNewest(a, b){
+  return b.updatedAt.localeCompare(a.updatedAt)
+    || b.createdAt.localeCompare(a.createdAt)
+    || a.id.localeCompare(b.id);
+}
+function compareHistoryEntriesBySort(a, b, sort){
+  const wanted = cleanHistorySort(sort);
+  if (wanted === "newest") return compareHistoryNewest(a, b);
+  if (wanted === "oldest")
+    return a.createdAt.localeCompare(b.createdAt)
+      || a.updatedAt.localeCompare(b.updatedAt)
+      || a.id.localeCompare(b.id);
+  const pinnedThenNewest = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)
+    || compareHistoryNewest(a, b);
+  if (wanted === "verdict")
+    return historyVerdictRank(a) - historyVerdictRank(b) || pinnedThenNewest;
+  if (wanted === "documents")
+    return b.documents.length - a.documents.length || pinnedThenNewest;
+  if (wanted === "idea")
+    return b.idea.length - a.idea.length || pinnedThenNewest;
+  return pinnedThenNewest; /* "pinned": the stored order */
+}
+function sortProductionHistory(entries, sort){
+  /* Clean first (known fields only), then sort a copy: the caller's list
+     and the stored order are never touched. */
+  return cleanHistoryList(entries)
+    .sort((a, b) => compareHistoryEntriesBySort(a, b, sort));
+}
+function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sort){
   const terms = historySearchTerms(query);
   const wanted = cleanHistoryFilterMode(mode);
   const pinned = cleanHistoryPinnedOnly(pinnedOnly);
   const wantedTag = cleanProductionTagFilter(tag);
   if (!total) return "Nothing to search yet — past productions will appear here.";
+  const sortLabel = historySortLabel(sort).toLowerCase();
   if (!terms.length && wanted === "all" && !pinned && !wantedTag)
-    return `Showing all ${total} past production(s), pinned first. Search words must all match (idea, agents, documents, chat, verdict, tags or date).`;
+    return `Showing all ${total} past production(s), sorted ${sortLabel}. Search words must all match (idea, agents, documents, chat, verdict, tags or date); sorting is view-only and is never saved.`;
   const what = [terms.length ? `matching "${terms.join(" ")}"` : "",
     wanted !== "all" ? (wanted === "live" ? "Live only" : "Demo only") : "",
     pinned ? "Pinned only" : "",
     wantedTag ? `tagged "${wantedTag}"` : ""].filter(Boolean).join(", ");
   return shown
-    ? `Showing ${shown} of ${total} past production(s) ${what}. Clear the search to see them all — filtering never deletes or changes history.`
+    ? `Showing ${shown} of ${total} past production(s) ${what}, sorted ${sortLabel}. Clear the search to see them all — filtering and sorting never delete or change history.`
     : `No past productions ${what} (0 of ${total} shown). Clear the search to see them all — nothing was deleted.`;
+}
+
+/* History summary/stats: a read-only view over CLEANED history only.
+   Entries pass through cleanHistoryList first (known fields only,
+   secret-looking provider/model/tag values already dropped), and the
+   stats object is built field by field — an API key or any
+   secret-looking field in the raw input can never appear in it.
+   Nothing is stored, exported or sent; the setup export still
+   excludes history entirely. Older entries recorded before model/
+   usage were kept simply count as "not recorded" — never invented. */
+function historyStatsBreakdown(counts){
+  return [...counts.entries()]
+    .map(([label, count]) => ({ label, count }))
+    .sort((a, b) => b.count - a.count
+      || a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
+}
+function computeProductionHistoryStats(entries){
+  const list = cleanHistoryList(entries);
+  const stats = {
+    total: list.length, demo: 0, live: 0,
+    pinned: 0, unpinned: 0, tagged: 0, untagged: 0, distinctTags: 0,
+    verdicts: { pass: 0, fail: 0, none: 0, judged: 0, passRate: null },
+    providers: [], models: [], topTags: [],
+    documents: 0,
+    usage: { productionsWithUsage: 0, inputTokens: 0, outputTokens: 0,
+      totalTokens: 0, estimatedCost: null },
+    dateRange: { earliest: "", latest: "" }
+  };
+  const providerCounts = new Map(), modelCounts = new Map(), tagCounts = new Map();
+  let usageCostTotal = 0, usageCostComplete = true;
+  list.forEach(entry => {
+    if (entry.mode === "live") stats.live += 1; else stats.demo += 1;
+    if (entry.pinned) stats.pinned += 1; else stats.unpinned += 1;
+    if (entry.tags.length) stats.tagged += 1; else stats.untagged += 1;
+    entry.tags.forEach(tag => {
+      const key = tag.toLowerCase();
+      const seen = tagCounts.get(key);
+      tagCounts.set(key, { label: seen ? seen.label : tag,
+        count: (seen ? seen.count : 0) + 1 });
+    });
+    if (entry.verdict === "PASS") stats.verdicts.pass += 1;
+    else if (entry.verdict === "FAIL") stats.verdicts.fail += 1;
+    else stats.verdicts.none += 1;
+    const provider = entry.mode === "live"
+      ? (entry.providerLabel || "Live (provider not recorded)")
+      : "Demo (no provider)";
+    providerCounts.set(provider, (providerCounts.get(provider) || 0) + 1);
+    if (entry.mode === "live"){
+      const model = entry.model || "Live (model not recorded)";
+      modelCounts.set(model, (modelCounts.get(model) || 0) + 1);
+    }
+    stats.documents += entry.documents.length;
+    const usage = cleanPackUsageSummary(entry.usageSummary);
+    if (usage){
+      stats.usage.productionsWithUsage += 1;
+      stats.usage.inputTokens += usage.inputTokens;
+      stats.usage.outputTokens += usage.outputTokens;
+      if (usage.cost === null) usageCostComplete = false;
+      else usageCostTotal += usage.cost;
+    }
+    if (!stats.dateRange.earliest || entry.createdAt < stats.dateRange.earliest)
+      stats.dateRange.earliest = entry.createdAt;
+    if (!stats.dateRange.latest || entry.createdAt > stats.dateRange.latest)
+      stats.dateRange.latest = entry.createdAt;
+  });
+  stats.verdicts.judged = stats.verdicts.pass + stats.verdicts.fail;
+  stats.verdicts.passRate = stats.verdicts.judged
+    ? Math.round((stats.verdicts.pass / stats.verdicts.judged) * 100) : null;
+  stats.providers = historyStatsBreakdown(providerCounts);
+  stats.models = historyStatsBreakdown(modelCounts);
+  stats.distinctTags = tagCounts.size;
+  stats.topTags = [...tagCounts.values()]
+    .sort((a, b) => b.count - a.count
+      || a.label.localeCompare(b.label, undefined, { sensitivity: "base" }))
+    .slice(0, 8);
+  stats.usage.totalTokens = stats.usage.inputTokens + stats.usage.outputTokens;
+  stats.usage.estimatedCost = stats.usage.productionsWithUsage && usageCostComplete
+    ? usageCostTotal : null;
+  return stats;
+}
+/* Plain-text stat lines for the panel (escaped by the caller). Scope —
+   shown vs all — is labelled by the caller, never guessed here. */
+function formatProductionHistoryStatsLines(stats){
+  const s = stats && typeof stats === "object" ? stats : computeProductionHistoryStats([]);
+  const breakdown = (rows) => rows.length
+    ? rows.map(r => `${r.label} ×${r.count}`).join(", ") : "none recorded";
+  const num = (n) => Number(n || 0).toLocaleString("en-US");
+  const lines = [
+    `Productions: ${s.total} (Demo ${s.demo} · Live ${s.live})`,
+    `Pinned: ${s.pinned} · Tagged: ${s.tagged} (${s.distinctTags} distinct tag(s))`,
+    `Judge verdicts: PASS ${s.verdicts.pass} · FAIL ${s.verdicts.fail} · not recorded ${s.verdicts.none}`
+      + (s.verdicts.passRate === null ? "" : ` (${s.verdicts.passRate}% pass of judged)`),
+    `Providers: ${breakdown(s.providers)}`,
+    `Models: ${breakdown(s.models)}`,
+    `Top tags: ${s.topTags.length ? breakdown(s.topTags) : "none yet"}`,
+    `Documents: ${s.documents}`,
+    s.usage.productionsWithUsage
+      ? `Estimated tokens: ~${num(s.usage.inputTokens)} in + ~${num(s.usage.outputTokens)} out = ~${num(s.usage.totalTokens)}`
+        + ` (from ${s.usage.productionsWithUsage} production(s) with recorded usage; chars ÷ 4 estimate, not a bill)`
+        + (s.usage.estimatedCost === null ? "" : ` · $${s.usage.estimatedCost.toFixed(4)} est.`)
+      : "Estimated tokens: not recorded yet (older productions stored no usage)",
+    s.dateRange.earliest
+      ? `Date range: ${s.dateRange.earliest.slice(0, 10)} to ${s.dateRange.latest.slice(0, 10)}`
+      : "Date range: —"
+  ];
+  return lines;
+}
+
+/* Compare two past productions side by side: a read-only view over
+   CLEANED history only. Both entries pass through cleanHistoryEntry
+   first (known fields only; secret-looking provider/model/tag values
+   already dropped whole), the summary below is built field by field,
+   and secret-looking tokens inside display text are redacted — so an
+   API key or any secret-looking field in the raw input can never appear
+   in a comparison. The selection itself is view-only: it is never
+   stored, exported or sent, and comparing makes zero network requests.
+   Usage is compared only when BOTH productions recorded it; otherwise
+   the delta is null ("not recorded"), never invented. */
+const HISTORY_COMPARE_MAX = 2;
+function cleanHistoryCompareSelection(selection, entries){
+  const ids = new Set(cleanHistoryList(entries).map(e => e.id));
+  const out = [];
+  (Array.isArray(selection) ? selection : []).forEach(value => {
+    const id = cleanString(value, 80);
+    if (id && ids.has(id) && !out.includes(id) && out.length < HISTORY_COMPARE_MAX)
+      out.push(id);
+  });
+  return out;
+}
+/* Tick/untick one production for comparison. Picking a third replaces
+   the oldest pick, so the panel always shows the two most recent
+   choices; an unknown id changes nothing. */
+function toggleHistoryCompareSelection(selection, entries, id){
+  const current = cleanHistoryCompareSelection(selection, entries);
+  const wanted = cleanString(id, 80);
+  if (!cleanHistoryList(entries).some(e => e.id === wanted)) return current;
+  if (current.includes(wanted)) return current.filter(x => x !== wanted);
+  return [...current, wanted].slice(-HISTORY_COMPARE_MAX);
+}
+function redactCompareText(value, max){
+  return cleanString(value, max || 200)
+    .replace(/\b(sk-ant|sk|ghp|gho|github_pat|xai|AIza|AKIA)[-_A-Za-z0-9]{6,}\b/g, "[redacted]")
+    .replace(/\b(api[-_ ]?key|secret|token|password|authorization|credential)\b\s*[:=]\s*\S+/gi, "$1: [redacted]")
+    .replace(/\bbearer\s+\S+/gi, "Bearer [redacted]");
+}
+function compareWordSet(text){
+  const words = new Set();
+  redactCompareText(text, 2000).normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .split(/[^a-z0-9]+/).forEach(w => { if (w.length >= 3) words.add(w); });
+  return words;
+}
+function compareSetOverlap(aValues, bValues){
+  const aMap = new Map(), bMap = new Map();
+  aValues.forEach(v => { if (!aMap.has(v.toLowerCase())) aMap.set(v.toLowerCase(), v); });
+  bValues.forEach(v => { if (!bMap.has(v.toLowerCase())) bMap.set(v.toLowerCase(), v); });
+  const shared = [...aMap.entries()].filter(([k]) => bMap.has(k)).map(([, v]) => v);
+  const onlyA = [...aMap.entries()].filter(([k]) => !bMap.has(k)).map(([, v]) => v);
+  const onlyB = [...bMap.entries()].filter(([k]) => !aMap.has(k)).map(([, v]) => v);
+  const union = new Set([...aMap.keys(), ...bMap.keys()]).size;
+  return { shared, onlyA, onlyB,
+    percent: union ? Math.round((shared.length / union) * 100) : null };
+}
+function summarizeCompareEntry(entry){
+  const summary = summarizeHistoryEntry(entry);
+  const usage = cleanPackUsageSummary(entry.usageSummary);
+  return {
+    id: entry.id,
+    idea: redactCompareText(entry.idea, 300),
+    createdAt: entry.createdAt,
+    mode: entry.mode,
+    providerLabel: entry.mode === "live" ? entry.providerLabel : "",
+    model: entry.mode === "live" ? entry.model : "",
+    verdict: entry.verdict,
+    pinned: entry.pinned,
+    tags: [...entry.tags],
+    documentCount: summary.documentCount,
+    agents: summary.agents.map(a => redactCompareText(a, 80)),
+    titles: summary.titles.map(t => redactCompareText(t, 200)),
+    totalChars: summary.totalChars,
+    conversationCount: entry.conversation.length,
+    customAgents: entry.customAgents.map(a => redactCompareText(a.name, 80)).filter(Boolean),
+    starsAwarded: summary.starsAwarded,
+    ratedDocuments: summary.ratedDocuments,
+    usage: usage ? { inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      totalTokens: usage.inputTokens + usage.outputTokens,
+      cost: usage.cost } : null
+  };
+}
+function buildProductionComparison(rawA, rawB){
+  const a = cleanHistoryEntry(rawA), b = cleanHistoryEntry(rawB);
+  if (!a || !b || a.id === b.id) return null;
+  const left = summarizeCompareEntry(a), right = summarizeCompareEntry(b);
+  const ideaOverlap = compareSetOverlap(
+    [...compareWordSet(a.idea)], [...compareWordSet(b.idea)]);
+  return {
+    a: left, b: right,
+    sameMode: left.mode === right.mode,
+    sameVerdict: left.verdict === right.verdict,
+    tags: compareSetOverlap(left.tags, right.tags),
+    agents: compareSetOverlap(left.agents, right.agents),
+    titles: compareSetOverlap(left.titles, right.titles),
+    customAgents: compareSetOverlap(left.customAgents, right.customAgents),
+    ideaWords: ideaOverlap,
+    documentCountDelta: right.documentCount - left.documentCount,
+    totalCharsDelta: right.totalChars - left.totalChars,
+    starsDelta: right.starsAwarded - left.starsAwarded,
+    usageDeltaTokens: left.usage && right.usage
+      ? right.usage.totalTokens - left.usage.totalTokens : null,
+    daysApart: Math.round(Math.abs(Date.parse(right.createdAt)
+      - Date.parse(left.createdAt)) / 864000) / 100
+  };
+}
+function formatProductionComparisonLines(comparison){
+  if (!comparison || !comparison.a || !comparison.b) return [];
+  const { a, b } = comparison;
+  const num = (n) => Number(n || 0).toLocaleString("en-US");
+  const signed = (n) => (n > 0 ? "+" : "") + num(n);
+  const list = (values) => values.length ? values.join(", ") : "none";
+  const modeText = (e) => e.mode === "live"
+    ? "Live" + (e.providerLabel ? ` (${e.providerLabel})` : "")
+      + (e.model ? ` · ${e.model}` : " · model not recorded")
+    : "Demo (no provider)";
+  const usageText = (e) => e.usage
+    ? `~${num(e.usage.totalTokens)} tokens est.`
+    : "usage not recorded";
+  return [
+    `Verdict: ${a.verdict || "not recorded"} vs ${b.verdict || "not recorded"}`
+      + (comparison.sameVerdict ? " (same)" : " (different)"),
+    `Mode: ${modeText(a)} vs ${modeText(b)}`,
+    `Documents: ${a.documentCount} vs ${b.documentCount} (${signed(comparison.documentCountDelta)}), `
+      + `${num(a.totalChars)} vs ${num(b.totalChars)} characters (${signed(comparison.totalCharsDelta)})`,
+    `Stars awarded: ${a.starsAwarded} on ${a.ratedDocuments} document(s) vs `
+      + `${b.starsAwarded} on ${b.ratedDocuments} document(s) (${signed(comparison.starsDelta)})`,
+    `Estimated usage: ${usageText(a)} vs ${usageText(b)}`
+      + (comparison.usageDeltaTokens === null
+        ? " — no delta, usage was not recorded for both"
+        : ` (${signed(comparison.usageDeltaTokens)} tokens)`),
+    `Tags shared: ${list(comparison.tags.shared)} · only first: `
+      + `${list(comparison.tags.onlyA)} · only second: ${list(comparison.tags.onlyB)}`,
+    `Agents shared: ${list(comparison.agents.shared)} · only first: `
+      + `${list(comparison.agents.onlyA)} · only second: ${list(comparison.agents.onlyB)}`,
+    `Document titles shared: ${list(comparison.titles.shared)}`,
+    `Custom agents shared: ${list(comparison.customAgents.shared)} · only first: `
+      + `${list(comparison.customAgents.onlyA)} · only second: ${list(comparison.customAgents.onlyB)}`,
+    comparison.ideaWords.percent === null
+      ? "Idea wording overlap: not enough words to compare"
+      : `Idea wording overlap: ${comparison.ideaWords.percent}% of distinct words shared`
+        + (comparison.ideaWords.shared.length
+          ? ` (${comparison.ideaWords.shared.slice(0, 12).join(", ")})` : ""),
+    `Dates: ${a.createdAt.slice(0, 10)} vs ${b.createdAt.slice(0, 10)} `
+      + `(${comparison.daysApart} day(s) apart) · pinned: `
+      + `${a.pinned ? "yes" : "no"} vs ${b.pinned ? "yes" : "no"}`
+  ];
 }
 /* HISTORY PURE END */
 
@@ -1723,7 +2088,7 @@ function applyProjectSnapshot(snapshot){
   conversation.forEach(m => renderChatMessage(m.who, m.text, m.who === "You"));
   documents = (snapshot.documents || []).map(d => ({ ...d }));
   currentIdea = snapshot.idea || "";
-  currentRunModel = ""; /* snapshots/history store no model, so none is claimed */
+  currentRunModel = snapshot.mode === "live" ? cleanHistoryModel(snapshot.model) : ""; /* project memory stores no model; history may */
   currentRunId = snapshot.runId || snapshot.id || ("restored-" + (snapshot.savedAt || snapshot.createdAt || ""));
   starsUnlocked = documents.some(d => d.agentId === "judge" || d.agent === "Judge");
   els.docWindow.innerHTML = "";
@@ -1790,6 +2155,10 @@ function renderProductionHistory(){
   const query = els.productionHistorySearch ? els.productionHistorySearch.value : "";
   const mode = els.productionHistoryModeFilter ? els.productionHistoryModeFilter.value : "all";
   const pinnedOnly = els.productionHistoryPinnedOnly ? els.productionHistoryPinnedOnly.checked : false;
+  /* Sort choice lives only in this dropdown: view-only, never stored in
+     history/backup/setup, never a key. Junk values clean to pinned-first. */
+  const sort = cleanHistorySort(els.productionHistorySort ? els.productionHistorySort.value : "pinned");
+  if (els.productionHistorySort) els.productionHistorySort.value = sort;
   /* Tag dropdown lists every tag in use; a selection whose tag was
      removed from its last production falls back to All tags. */
   let tag = "";
@@ -1803,17 +2172,75 @@ function renderProductionHistory(){
     els.productionHistoryTagFilter.value = tag;
     els.productionHistoryTagFilter.disabled = !options.length;
   }
-  const visible = filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag);
+  const visible = filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag, sort);
   const pinnedCount = productionHistory.filter(e => e.pinned).length;
   els.productionHistoryStatus.textContent = productionHistory.length
     ? `${productionHistory.length} past production(s) saved in this browser only (${pinnedCount} pinned; pinned first, then newest, max ${PRODUCTION_HISTORY_CAP} kept — the cap drops the oldest unpinned first, so pinned favourites stay; if all ${PRODUCTION_HISTORY_CAP} are pinned, unpin or delete one to make room for new productions). Pin keeps a favourite at the top; tag a production to group and filter it; Restore puts one back on screen; your API key is never stored here and history (pins and tags included) is never in the setup export.`
     : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Pin a favourite to keep it at the top and safe from the cap, and tag productions to group them. Your API key is never stored here and history is never in the setup export.`;
   if (els.productionHistoryFilterStatus)
     els.productionHistoryFilterStatus.textContent =
-      historyFilterStatusText(productionHistory.length, visible.length, query, mode, pinnedOnly, tag);
+      historyFilterStatusText(productionHistory.length, visible.length, query, mode, pinnedOnly, tag, sort);
+  if (els.productionHistoryStats){
+    /* Stats follow the filter: the main block describes the productions
+       currently shown, and when a filter hides some, the all-history
+       totals are shown separately so the two are never confused. */
+    const shownStats = computeProductionHistoryStats(visible);
+    const filtered = visible.length !== productionHistory.length;
+    const allStats = filtered ? computeProductionHistoryStats(productionHistory) : null;
+    els.productionHistoryStats.innerHTML = productionHistory.length
+      ? `<h4>History summary</h4>`
+        + `<p class="history-stats-scope">${filtered
+            ? `Stats for the ${visible.length} production(s) shown (filter active).`
+            : `Stats for all ${productionHistory.length} past production(s).`}</p>`
+        + `<ul class="history-stats-list">${formatProductionHistoryStatsLines(shownStats)
+            .map(line => `<li>${esc(line)}</li>`).join("")}</ul>`
+        + (allStats
+            ? `<p class="history-stats-scope">All history (${allStats.total} production(s)): `
+              + `${esc(formatProductionHistoryStatsLines(allStats).join(" · "))}</p>` : "")
+        + `<p class="hint">Computed locally from the history saved in this browser — never your API key, never in the setup export, zero network requests.</p>`
+      : `<h4>History summary</h4><p class="hint">No past productions yet — totals (Demo/Live, pinned, tags, verdicts, providers, models, estimated tokens, date range) will appear here.</p>`;
+  }
+  /* Comparison is a read-only view: prune picks whose production was
+     deleted/cleared, never store the selection, and allow it while a
+     production runs (like Download pack). */
+  historyCompareSelection = cleanHistoryCompareSelection(historyCompareSelection, productionHistory);
+  if (els.productionHistoryCompare){
+    const picked = historyCompareSelection
+      .map(id => productionHistory.find(e => e.id === id)).filter(Boolean);
+    const compareCard = (entry, label) => {
+      const s = summarizeCompareEntry(entry);
+      return `<div class="history-compare-card"><h5>${label}</h5>`
+        + `<p><strong>${esc(s.idea || "(no idea text)")}</strong></p>`
+        + `<p>${esc(new Date(s.createdAt).toLocaleString())} · ${s.mode === "live" ? "Live" : "Demo"}`
+        + `${s.providerLabel ? ` (${esc(s.providerLabel)})` : ""}${s.model ? ` · ${esc(s.model)}` : ""}</p>`
+        + `<p>Judge: ${esc(s.verdict || "not recorded")} · ${s.documentCount} document(s)`
+        + `${s.tags.length ? ` · tags: ${esc(s.tags.join(", "))}` : ""}</p></div>`;
+    };
+    if (picked.length === 2){
+      const comparison = buildProductionComparison(picked[0], picked[1]);
+      els.productionHistoryCompare.innerHTML = `<h4>Compare productions</h4>`
+        + `<div class="history-compare-grid">${compareCard(picked[0], "First")}${compareCard(picked[1], "Second")}</div>`
+        + `<ul class="history-stats-list">${formatProductionComparisonLines(comparison)
+            .map(line => `<li>${esc(line)}</li>`).join("")}</ul>`
+        + `<p class="hint">Compared locally from cleaned history only — never your API key, selection never stored or exported, zero network requests.</p>`
+        + `<button id="clearHistoryCompareBtn">Clear comparison</button>`;
+    } else {
+      els.productionHistoryCompare.innerHTML = `<h4>Compare productions</h4>`
+        + `<p class="hint">${picked.length === 1
+            ? "One production picked — press Compare on one more past production to see them side by side (verdict, mode/model, documents, stars, estimated usage, tags, agents and idea wording overlap)."
+            : "Press Compare on any two past productions to see them side by side (verdict, mode/model, documents, stars, estimated usage, tags, agents and idea wording overlap). Picking a third replaces the oldest pick."} `
+        + `The selection is view-only: never stored, never exported, never your API key, zero network requests.</p>`
+        + (picked.length ? `<button id="clearHistoryCompareBtn">Clear comparison</button>` : "");
+    }
+    const clearCompareBtn = $("clearHistoryCompareBtn");
+    if (clearCompareBtn) clearCompareBtn.addEventListener("click", () => {
+      historyCompareSelection = [];
+      renderProductionHistory();
+    });
+  }
   if (els.clearProductionHistoryFilterBtn)
     els.clearProductionHistoryFilterBtn.disabled =
-      !historySearchTerms(query).length && cleanHistoryFilterMode(mode) === "all" && !pinnedOnly && !tag;
+      !historySearchTerms(query).length && cleanHistoryFilterMode(mode) === "all" && !pinnedOnly && !tag && sort === "pinned";
   els.clearProductionHistoryBtn.disabled = running || !productionHistory.length;
   /* Backup export is read-only, so it works while a production runs;
      importing merges into history, so it waits until the run stops. */
@@ -1825,7 +2252,7 @@ function renderProductionHistory(){
     const idea = entry.idea.length > 160 ? entry.idea.slice(0, 157) + "…" : entry.idea;
     const summary = summarizeHistoryEntry(entry);
     return `
-    <div class="history-row${entry.pinned ? " pinned" : ""}">
+    <div class="history-row${entry.pinned ? " pinned" : ""}${historyCompareSelection.includes(entry.id) ? " comparing" : ""}">
       <div class="history-main">
         <strong>${esc(idea || "(no idea text)")}</strong>
         <span>${esc(new Date(entry.createdAt).toLocaleString())} · ${esc(historySummaryText(entry))}${entry.id === currentRunId ? " · on screen now" : ""}</span>
@@ -1841,6 +2268,7 @@ function renderProductionHistory(){
       <span class="history-mode ${entry.mode}">${entry.mode === "live" ? "LIVE" : "DEMO"}</span>
       <span class="history-btns">
         <button class="history-pin-btn" data-history-pin="${esc(entry.id)}" aria-pressed="${entry.pinned ? "true" : "false"}" title="${entry.pinned ? "Unpin this favourite" : "Pin this favourite to the top"}" ${running ? "disabled" : ""}>${entry.pinned ? "Unpin" : "Pin"}</button>
+        <button class="history-compare-btn" data-history-compare="${esc(entry.id)}" aria-pressed="${historyCompareSelection.includes(entry.id) ? "true" : "false"}" title="Pick this production for side-by-side comparison (pick two; a third pick replaces the oldest; view-only, never stored)">${historyCompareSelection.includes(entry.id) ? "✓ Comparing" : "Compare"}</button>
         <button data-history-restore="${esc(entry.id)}" ${running ? "disabled" : ""}>Restore</button>
         <button data-history-download="${esc(entry.id)}" title="Download this production as one Markdown pack (idea, documents, verdict; no API key)">Download pack (.md)</button>
         <button data-history-delete="${esc(entry.id)}" ${running ? "disabled" : ""}>Delete</button>
@@ -1851,6 +2279,12 @@ function renderProductionHistory(){
     : ""));
   els.productionHistoryList.querySelectorAll("[data-history-pin]").forEach(btn =>
     btn.addEventListener("click", () => toggleHistoryEntryPin(btn.dataset.historyPin)));
+  els.productionHistoryList.querySelectorAll("[data-history-compare]").forEach(btn =>
+    btn.addEventListener("click", () => {
+      historyCompareSelection = toggleHistoryCompareSelection(
+        historyCompareSelection, productionHistory, btn.dataset.historyCompare);
+      renderProductionHistory();
+    }));
   els.productionHistoryList.querySelectorAll("[data-history-restore]").forEach(btn =>
     btn.addEventListener("click", () => restoreHistoryEntry(btn.dataset.historyRestore)));
   els.productionHistoryList.querySelectorAll("[data-history-delete]").forEach(btn =>
@@ -1890,6 +2324,9 @@ function recordProductionHistory(idea){
     providerLabel: currentRunProviderLabel || (existing ? existing.providerLabel : ""),
     pinned: existing ? existing.pinned : false,
     tags: existing ? existing.tags : [],
+    model: currentRunModel || (existing ? existing.model : ""),
+    usageSummary: buildUsageSummary(usageDelta(usage, usageBaseline), agents, null)
+      || (existing ? existing.usageSummary : null),
     idea: idea || currentIdea || els.ideaInput.value,
     conversation, documents,
     customAgents: agents.filter(a => !a.builtin)
@@ -1958,6 +2395,8 @@ function restoreHistoryEntry(id){
   const restoredCustoms = applyProjectSnapshot(entry);
   currentRunMode = entry.mode;
   currentRunProviderLabel = entry.providerLabel;
+  currentRunModel = entry.model || "";
+  usageBaseline = JSON.parse(JSON.stringify(usage));
   agents.forEach(a => { setAgentState(a, "", "Waiting"); const s = $("stamp-" + a.id); if (s) s.className = "stamp"; });
   if (entry.verdict){
     const judge = agents.find(a => a.id === "judge");
@@ -1976,7 +2415,8 @@ function restoreHistoryEntry(id){
    restoring it: idea, date, mode/provider, Judge verdict, conversation
    and documents in order. Read-only and local-only (Blob), so it works
    while another production runs and Demo mode stays zero-network.
-   History stores no API key, model or usage, so none can be included. */
+   History stores no API key, so none can be included; model/usage are
+   included only when that entry recorded them. */
 function downloadHistoryEntry(id){
   const entry = productionHistory.find(e => e.id === id);
   if (!entry) { renderProductionHistory(); return; }
@@ -2019,6 +2459,7 @@ async function runProduction(){
   currentRunMode = isDemo() ? "demo" : "live";
   currentRunProviderLabel = isDemo() ? "" : PROVIDERS[els.providerSelect.value].label;
   currentRunModel = isDemo() ? "" : els.modelInput.value.trim();
+  usageBaseline = JSON.parse(JSON.stringify(usage));
   starsUnlocked = false;
   documents = []; els.docWindow.innerHTML = ""; renderStoryboard(); els.activityFeed.innerHTML = "";
   agents.forEach(a => { setAgentState(a, "", "Waiting"); const s = $("stamp-" + a.id); if (s) s.className = "stamp"; });
@@ -2113,7 +2554,7 @@ els.clearProjectMemoryBtn.addEventListener("click", () => {
   feed("<b>Project memory cleared</b> from this browser. The documents on screen stay until you run a new production" + (running ? ", and the running production will save again when its next document finishes." : "."));
 });
 els.clearProductionHistoryBtn.addEventListener("click", clearProductionHistory);
-[els.productionHistorySearch, els.productionHistoryModeFilter, els.productionHistoryPinnedOnly, els.productionHistoryTagFilter].forEach(el => {
+[els.productionHistorySearch, els.productionHistoryModeFilter, els.productionHistoryPinnedOnly, els.productionHistoryTagFilter, els.productionHistorySort].forEach(el => {
   if (el) el.addEventListener("input", renderProductionHistory);
   if (el) el.addEventListener("change", renderProductionHistory);
 });
@@ -2122,6 +2563,7 @@ if (els.clearProductionHistoryFilterBtn) els.clearProductionHistoryFilterBtn.add
   if (els.productionHistoryModeFilter) els.productionHistoryModeFilter.value = "all";
   if (els.productionHistoryPinnedOnly) els.productionHistoryPinnedOnly.checked = false;
   if (els.productionHistoryTagFilter) els.productionHistoryTagFilter.value = "";
+  if (els.productionHistorySort) els.productionHistorySort.value = "pinned";
   renderProductionHistory();
   if (els.productionHistorySearch) els.productionHistorySearch.focus();
 });

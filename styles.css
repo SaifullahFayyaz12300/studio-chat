@@ -127,7 +127,7 @@ input[type="color"]{height:42px;padding:4px;cursor:pointer}
 .history-mode.live{background:#123a26;color:var(--good);border:1px solid var(--good)}
 .history-btns{display:flex;gap:6px;flex-wrap:wrap}
 .history-btns button{padding:4px 10px;font-size:12px}
-.history-filter{display:grid;grid-template-columns:1fr 1fr auto auto;gap:10px;align-items:end;margin-top:6px}
+.history-filter{display:grid;grid-template-columns:1fr 1fr 1fr auto auto;gap:10px;align-items:end;margin-top:6px}
 .history-filter label{font-size:13px}
 .history-empty{margin:0}
 .history-row.pinned{border-color:var(--accent);border-left:4px solid var(--accent)}
@@ -142,3 +142,24 @@ input[type="color"]{height:42px;padding:4px;cursor:pointer}
 .history-tag-edit input{flex:1 1 auto;min-width:0;font-size:12px;padding:4px 8px}
 .history-tag-edit button{padding:4px 10px;font-size:12px;flex:0 0 auto}
 @media(max-width:560px){.history-filter{grid-template-columns:1fr}}
+
+/* production history summary/stats panel */
+.history-stats{background:var(--panel2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-top:10px}
+.history-stats h4{margin:0 0 6px}
+.history-stats-scope{margin:4px 0;font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.history-stats-list{margin:6px 0;padding-left:18px;font-size:13px;color:var(--muted)}
+.history-stats-list li{padding:1px 0;overflow-wrap:anywhere}
+.history-stats .hint{margin:6px 0 0}
+
+/* production history comparison: two picked productions side by side */
+.history-compare{background:var(--panel2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-top:10px}
+.history-compare h4{margin:0 0 6px}
+.history-compare-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0}
+.history-compare-card{border:1px solid var(--border);border-radius:8px;padding:8px 10px;min-width:0}
+.history-compare-card h5{margin:0 0 4px;color:var(--accent)}
+.history-compare-card p{margin:2px 0;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.history-compare-card p strong{color:var(--text)}
+.history-compare button{padding:4px 10px;font-size:12px}
+.history-row.comparing{border-color:var(--accent2);box-shadow:inset 0 0 0 1px var(--accent2)}
+.history-compare-btn[aria-pressed="true"]{background:#12303f;color:var(--accent2);border-color:var(--accent2)}
+@media(max-width:560px){.history-compare-grid{grid-template-columns:1fr}}
