@@ -141,6 +141,11 @@ input[type="color"]{height:42px;padding:4px;cursor:pointer}
 .history-tag-edit,.history-title-edit{display:flex;gap:6px;margin-top:4px}
 .history-tag-edit input,.history-title-edit input{flex:1 1 auto;min-width:0;font-size:12px;padding:4px 8px}
 .history-tag-edit button,.history-title-edit button{padding:4px 10px;font-size:12px;flex:0 0 auto}
+.history-note{white-space:pre-wrap;border-left:3px solid var(--accent);padding-left:8px;margin-top:2px}
+.history-note strong{color:var(--text)}
+.history-note-edit{display:flex;gap:6px;margin-top:4px;align-items:flex-start}
+.history-note-edit textarea{flex:1 1 auto;min-width:0;font-size:12px;padding:4px 8px;resize:vertical;font-family:inherit}
+.history-note-edit button{padding:4px 10px;font-size:12px;flex:0 0 auto}
 @media(max-width:560px){.history-filter{grid-template-columns:1fr}}
 
 /* production history summary/stats panel */
@@ -157,7 +162,7 @@ input[type="color"]{height:42px;padding:4px;cursor:pointer}
 .history-compare-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0}
 .history-compare-card{border:1px solid var(--border);border-radius:8px;padding:8px 10px;min-width:0}
 .history-compare-card h5{margin:0 0 4px;color:var(--accent)}
-.history-compare-card p{margin:2px 0;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.history-compare-card p{margin:2px 0;font-size:13px;color:var(--muted);overflow-wrap:anywhere;white-space:pre-wrap}
 .history-compare-card p strong{color:var(--text)}
 .history-compare button{padding:4px 10px;font-size:12px}
 .history-row.comparing{border-color:var(--accent2);box-shadow:inset 0 0 0 1px var(--accent2)}

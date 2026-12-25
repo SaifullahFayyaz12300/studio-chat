@@ -571,6 +571,63 @@ function cleanProductionTitle(value){
   return Array.from(title).slice(0, PRODUCTION_TITLE_MAX_LENGTH).join("").trim();
 }
 
+/* Private note: an optional user-written note on one history
+   production (what to redo, what the client said, which take won).
+   Cleaned exactly like the custom title everywhere it is read —
+   history store, backup file, Markdown pack, search, Compare — so a
+   poisoned input can never smuggle a key in as a "note": only plain
+   strings are accepted (objects are ignored, so {apiKey: ...} yields
+   nothing), secret-looking tokens are dropped/redacted WHOLE before
+   any length cap could truncate a pasted key into a leaking prefix
+   (known key prefixes, credential assignments, Bearer <redacted>, URL
+   credentials and long unbroken token-like strings), control
+   characters are removed, runs of spaces/tabs and blank lines are
+   collapsed (single line breaks are kept, so a note can be a few
+   lines), and the result is capped in length. A note that is only
+   secret-looking text cleans to "" — which is also what clearing the
+   note box stores. Ordinary words are not punished: "the secret
+   garden scene needs a redo" stays a note. Notes are browser-local
+   history data: they travel in the history backup and the production
+   pack (files the user downloads on purpose), never in the setup
+   export, and are never sent to a provider. */
+const PRODUCTION_NOTE_MAX_LENGTH = 500;
+function cleanProductionNote(value){
+  if (typeof value !== "string") return "";
+  let note = value.replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ")
+    .replace(/[ \t]+/g, " ")
+    .replace(/ ?\n ?/g, "\n")
+    .replace(/\n{3,}/g, "\n\n").trim();
+  if (!note || SECRET_FIELD.test(note)) return "";
+  note = note
+    .replace(/-----BEGIN[^-]*-----/g, "[redacted]")
+    .replace(/\bhttps?:\/\/[^\s/@]+(?::[^\s/@]*)?@/gi, "https://[redacted]@")
+    .replace(/\b(api[-_ ]?key|secret|token|password|passwd|authorization|credential|private[-_ ]?key)\b\s*(?:is|:|=)\s*\S+/gi, "$1: [redacted]")
+    .replace(/\bbearer\s+\S+/gi, "Bearer [redacted]")
+    .replace(/\b(sk-ant|sk|ghp|gho|github_pat|xai|AIza|AKIA)[-_A-Za-z0-9]{6,}\b/g, "[redacted]")
+    .replace(/\b[A-Za-z0-9_\-+/=.]{32,}\b/g, "[redacted]")
+    .replace(/[ \t]+/g, " ")
+    .replace(/ ?\n ?/g, "\n")
+    .replace(/\n{3,}/g, "\n\n").trim();
+  if (!note || SECRET_FIELD.test(note)) return "";
+  /* Only redaction labels left ("Bearer [redacted]", "api key:
+     [redacted]") is still wholly secret-looking: drop it whole. */
+  if (note.includes("[redacted]")
+      && !note.replace(/\[redacted\]/g, "")
+        .replace(/\b(api[-_ ]?key|secret|token|password|passwd|authorization|credential|private[-_ ]?key|bearer)\b/gi, "")
+        .replace(/[^\p{L}\p{N}]/gu, ""))
+    return "";
+  return Array.from(note).slice(0, PRODUCTION_NOTE_MAX_LENGTH).join("").trim();
+}
+/* A private note in Markdown: cleaned first, then Markdown punctuation
+   escaped line by line (line breaks kept) so a note can never become
+   a heading, link, image embed or list in the downloaded file. */
+function markdownNoteText(value){
+  return cleanProductionNote(value).split("\n").map(line =>
+    line.replace(/([\\`*_{}\[\]()<>#|])/g, "\\$1")
+      .replace(/^(\s*)([-+>]|\d+[.)])(\s)/, "$1\\$2$3")).join("\n");
+}
+
 /* Production pack: one Markdown file for the production on screen or a
    saved history production — film idea, date, mode, provider/model and
    usage summary when present, Judge verdict, conversation, every agent
@@ -674,6 +731,7 @@ function buildMarkdownPack(input){
   const verdict = parseVerdict(docs.map(d => ({ text: String((d && d.text) || "") })), src.verdict);
   const tags = cleanProductionTags(src.tags);
   const customTitle = cleanProductionTitle(src.customTitle);
+  const privateNote = cleanProductionNote(src.privateNote);
   const lines = ["# Studio Chat — Production Pack", "", "## Film idea", "",
     idea || "_No film idea recorded._", "", "## Production details", ""];
   if (customTitle) lines.push(`- **Title:** ${markdownTitleText(customTitle)}`);
@@ -687,6 +745,9 @@ function buildMarkdownPack(input){
   if (tags.length) lines.push(`- **Tags:** ${tags.join(", ")}`);
   lines.push(`- **Documents:** ${docs.length}` +
     (docs.length ? ` (${docs.map(d => cleanPackLine(d && d.agent, 80) || "Agent").join(" → ")})` : ""), "");
+  if (privateNote) lines.push("## Private note", "",
+    "_Your private note on this production, from Production history — it travels only in files you download._",
+    "", markdownNoteText(privateNote), "");
   lines.push("## Judge verdict", "",
     verdict ? `**VERDICT: ${verdict}** — see Judge's QC Gate document below for the full checklist.` +
       (verdict === "FAIL" ? " Fix the named defects before generating." : "")
@@ -727,6 +788,7 @@ function productionPackInputFromHistory(entry, exportedAt){
     usageSummary: cleanPackUsageSummary(src.usageSummary),
     tags: cleanProductionTags(src.tags),
     customTitle: cleanProductionTitle(src.customTitle),
+    privateNote: cleanProductionNote(src.privateNote),
     conversation: src.conversation, documents: src.documents
   };
 }
@@ -887,6 +949,7 @@ function buildHistoryEntry(input){
       || cleanHistoryPinned(src.favorite),
     tags: cleanProductionTags(src.tags),
     customTitle: cleanProductionTitle(src.customTitle),
+    privateNote: cleanProductionNote(src.privateNote),
     idea: fields.idea,
     conversation: fields.conversation.slice(-PRODUCTION_HISTORY_CAPS.messages),
     documents: fields.documents.slice(0, PRODUCTION_HISTORY_CAPS.documents)
@@ -947,6 +1010,9 @@ function upsertHistoryEntry(entries, rawEntry, cap){
        explicitly passes one — an explicit empty title clears it and
        restores the film idea as the heading. */
     if (!("customTitle" in raw)) entry.customTitle = existing.customTitle;
+    /* The private note likewise survives re-recording unless the caller
+       explicitly passes one — an explicit empty note clears it. */
+    if (!("privateNote" in raw)) entry.privateNote = existing.privateNote;
     /* Model/usage survive re-recording (stars, restore) when the caller
        does not supply fresh ones, so stats never lose recorded data. */
     if (!entry.model) entry.model = existing.model;
@@ -1004,6 +1070,18 @@ function setHistoryCustomTitle(entries, id, title){
 function clearHistoryCustomTitle(entries, id){
   return setHistoryCustomTitle(entries, id, "");
 }
+/* Add/edit/clear the private note on one past production (clear with
+   ""). Only the cleaned note changes — idea, title, dates, order,
+   documents, pin and tags are untouched, and nothing is exported or
+   sent anywhere. Unknown id changes nothing. */
+function setHistoryPrivateNote(entries, id, note){
+  const wanted = cleanString(id, 80);
+  return applyHistoryCap(cleanHistoryList(entries)
+    .map(e => e.id === wanted ? { ...e, privateNote: cleanProductionNote(note) } : e));
+}
+function clearHistoryPrivateNote(entries, id){
+  return setHistoryPrivateNote(entries, id, "");
+}
 /* The default heading: the film idea itself, collapsed and truncated
    for display, exactly as the list has always shown it. */
 function historyEntryDefaultTitle(rawEntry, max){
@@ -1033,7 +1111,7 @@ function summarizeHistoryEntry(rawEntry){
   const entry = cleanHistoryEntry(rawEntry);
   if (!entry) return { documentCount: 0, agents: [], titles: [], totalChars: 0,
     starsAwarded: 0, ratedDocuments: 0, verdict: null, mode: "demo", providerLabel: "",
-    pinned: false, tags: [], customTitle: "", displayTitle: "(no idea text)" };
+    pinned: false, tags: [], customTitle: "", privateNote: "", displayTitle: "(no idea text)" };
   const agents = [], titles = [];
   let totalChars = 0, starsAwarded = 0, ratedDocuments = 0;
   entry.documents.forEach(d => {
@@ -1045,7 +1123,7 @@ function summarizeHistoryEntry(rawEntry){
   return { documentCount: entry.documents.length, agents, titles, totalChars,
     starsAwarded, ratedDocuments, verdict: entry.verdict,
     mode: entry.mode, providerLabel: entry.providerLabel, pinned: entry.pinned,
-    tags: entry.tags, customTitle: entry.customTitle,
+    tags: entry.tags, customTitle: entry.customTitle, privateNote: entry.privateNote,
     displayTitle: historyEntryDisplayTitle(entry) };
 }
 function historySummaryText(rawEntry){
@@ -1098,6 +1176,7 @@ function cleanHistoryBackupEntries(list){
       model: newer.model || existing.model || entry.model,
       usageSummary: newer.usageSummary || existing.usageSummary || entry.usageSummary,
       customTitle: newer.customTitle || existing.customTitle || entry.customTitle,
+      privateNote: newer.privateNote || existing.privateNote || entry.privateNote,
       tags: mergeProductionTags(existing.tags, entry.tags) });
   });
   return { entries: [...byId.values()], invalid, duplicates };
@@ -1165,7 +1244,10 @@ function mergeProductionHistoryBackup(existing, incoming){
        strips labels either copy carries. A custom title is likewise
        never stripped: a newer copy's title wins, an untitled copy
        adopts the other copy's title, and a title conflict on an
-       older/equal copy keeps the title already here. */
+       older/equal copy keeps the title already here. The private
+       note follows the same rule: newer copy's note wins, a noteless
+       copy adopts the other copy's note, and a note conflict on an
+       older/equal copy keeps the note already here. */
     const mergedTags = mergeProductionTags(current.tags, entry.tags);
     if (entry.updatedAt > current.updatedAt) {
       byId.set(entry.id, { ...entry,
@@ -1173,13 +1255,16 @@ function mergeProductionHistoryBackup(existing, incoming){
         model: entry.model || current.model,
         usageSummary: entry.usageSummary || current.usageSummary,
         customTitle: entry.customTitle || current.customTitle,
+        privateNote: entry.privateNote || current.privateNote,
         pinned: current.pinned || entry.pinned, tags: mergedTags });
       updated += 1;
     } else if ((entry.pinned && !current.pinned)
         || mergedTags.length !== current.tags.length
-        || (!current.customTitle && entry.customTitle)) {
+        || (!current.customTitle && entry.customTitle)
+        || (!current.privateNote && entry.privateNote)) {
       byId.set(entry.id, { ...current,
         customTitle: current.customTitle || entry.customTitle,
+        privateNote: current.privateNote || entry.privateNote,
         pinned: current.pinned || entry.pinned, tags: mergedTags });
       updated += 1;
     } else duplicates += 1;
@@ -1221,11 +1306,12 @@ function historySearchTerms(query){
 function historyEntrySearchText(rawEntry){
   const entry = cleanHistoryEntry(rawEntry);
   if (!entry) return "";
-  const parts = [entry.customTitle, entry.idea, entry.mode, entry.providerLabel,
+  const parts = [entry.customTitle, entry.privateNote, entry.idea, entry.mode, entry.providerLabel,
     entry.verdict || "",
     entry.createdAt, entry.createdAt.slice(0, 10),
     entry.pinned ? "pinned favourite favorite" : "",
     entry.customTitle ? "renamed custom title" : "",
+    entry.privateNote ? "private note noted" : "",
     entry.tags.join(" ")];
   entry.documents.forEach(d => parts.push(d.agent, d.title, d.text));
   entry.conversation.forEach(m => parts.push(m.who, m.text));
@@ -1316,7 +1402,7 @@ function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sor
   if (!total) return "Nothing to search yet — past productions will appear here.";
   const sortLabel = historySortLabel(sort).toLowerCase();
   if (!terms.length && wanted === "all" && !pinned && !wantedTag)
-    return `Showing all ${total} past production(s), sorted ${sortLabel}. Search words must all match (idea, agents, documents, chat, verdict, tags or date); sorting is view-only and is never saved.`;
+    return `Showing all ${total} past production(s), sorted ${sortLabel}. Search words must all match (title, private note, idea, agents, documents, chat, verdict, tags or date); sorting is view-only and is never saved.`;
   const what = [terms.length ? `matching "${terms.join(" ")}"` : "",
     wanted !== "all" ? (wanted === "live" ? "Live only" : "Demo only") : "",
     pinned ? "Pinned only" : "",
@@ -1414,7 +1500,7 @@ function computeProductionHistoryStats(entries){
   const list = cleanHistoryList(entries);
   const stats = {
     total: list.length, demo: 0, live: 0,
-    pinned: 0, unpinned: 0, tagged: 0, untagged: 0, distinctTags: 0,
+    pinned: 0, unpinned: 0, tagged: 0, untagged: 0, distinctTags: 0, noted: 0,
     verdicts: { pass: 0, fail: 0, none: 0, judged: 0, passRate: null },
     providers: [], models: [], topTags: [],
     documents: 0,
@@ -1428,6 +1514,7 @@ function computeProductionHistoryStats(entries){
     if (entry.mode === "live") stats.live += 1; else stats.demo += 1;
     if (entry.pinned) stats.pinned += 1; else stats.unpinned += 1;
     if (entry.tags.length) stats.tagged += 1; else stats.untagged += 1;
+    if (entry.privateNote) stats.noted += 1;
     entry.tags.forEach(tag => {
       const key = tag.toLowerCase();
       const seen = tagCounts.get(key);
@@ -1483,7 +1570,7 @@ function formatProductionHistoryStatsLines(stats){
   const num = (n) => Number(n || 0).toLocaleString("en-US");
   const lines = [
     `Productions: ${s.total} (Demo ${s.demo} · Live ${s.live})`,
-    `Pinned: ${s.pinned} · Tagged: ${s.tagged} (${s.distinctTags} distinct tag(s))`,
+    `Pinned: ${s.pinned} · Tagged: ${s.tagged} (${s.distinctTags} distinct tag(s)) · With a private note: ${s.noted || 0}`,
     `Judge verdicts: PASS ${s.verdicts.pass} · FAIL ${s.verdicts.fail} · not recorded ${s.verdicts.none}`
       + (s.verdicts.passRate === null ? "" : ` (${s.verdicts.passRate}% pass of judged)`),
     `Providers: ${breakdown(s.providers)}`,
@@ -1563,6 +1650,7 @@ function summarizeCompareEntry(entry){
   return {
     id: entry.id,
     customTitle: redactCompareText(entry.customTitle, PRODUCTION_TITLE_MAX_LENGTH),
+    privateNote: redactCompareText(cleanProductionNote(entry.privateNote), PRODUCTION_NOTE_MAX_LENGTH),
     displayTitle: entry.customTitle
       ? redactCompareText(entry.customTitle, PRODUCTION_TITLE_MAX_LENGTH)
       : redactCompareText(historyEntryDefaultTitle(entry, 300), 300),
@@ -1633,6 +1721,11 @@ function formatProductionComparisonLines(comparison){
       ? [`Custom titles: ${a.customTitle || "(none — film idea shown)"} vs `
         + `${b.customTitle || "(none — film idea shown)"}`
         + (a.customTitle && a.customTitle === b.customTitle ? " (same)" : "")]
+      : []),
+    ...(a.privateNote || b.privateNote
+      ? [`Private notes: ${a.privateNote ? a.privateNote.replace(/\s+/g, " ") : "(none)"} vs `
+        + `${b.privateNote ? b.privateNote.replace(/\s+/g, " ") : "(none)"}`
+        + (a.privateNote && a.privateNote === b.privateNote ? " (same)" : "")]
       : []),
     `Documents: ${a.documentCount} vs ${b.documentCount} (${signed(comparison.documentCountDelta)}), `
       + `${num(a.totalChars)} vs ${num(b.totalChars)} characters (${signed(comparison.totalCharsDelta)})`,
@@ -1717,9 +1810,14 @@ function buildBulkHistoryMarkdown(entries, selection, exportedAt){
         ? markdownTitleText(entry.customTitle)
           + (idea ? ` — ${idea}` : " — (no idea text)")
         : (idea || "(no idea text)");
+      const noteLine = entry.privateNote
+        ? markdownNoteText(entry.privateNote).replace(/\s+/g, " ") : "";
+      const noteExcerpt = noteLine.length > 120
+        ? noteLine.slice(0, 119) + "…" : noteLine;
       return `${i + 1}. ${heading} `
         + `(${entry.createdAt.slice(0, 10)}, ${entry.mode === "live" ? "Live" : "Demo"}`
-        + `${entry.verdict ? `, Judge ${entry.verdict}` : ""})`;
+        + `${entry.verdict ? `, Judge ${entry.verdict}` : ""})`
+        + (noteExcerpt ? ` — Note: ${noteExcerpt}` : "");
     }),
     ""];
   picked.forEach((entry, i) => {
@@ -2513,8 +2611,8 @@ function renderProductionHistory(){
   const visible = filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag, sort);
   const pinnedCount = productionHistory.filter(e => e.pinned).length;
   els.productionHistoryStatus.textContent = productionHistory.length
-    ? `${productionHistory.length} past production(s) saved in this browser only (${pinnedCount} pinned; pinned first, then newest, max ${PRODUCTION_HISTORY_CAP} kept — the cap drops the oldest unpinned first, so pinned favourites stay; if all ${PRODUCTION_HISTORY_CAP} are pinned, unpin or delete one to make room for new productions). Pin keeps a favourite at the top; rename one with a custom title (blank restores its film idea as the heading) or tag it to group and filter it; Restore puts one back on screen; Reuse as new draft loads one's idea (and recorded provider/model) into the composer as a fresh draft, original unchanged; your API key is never stored here and history (pins, titles and tags included) is never in the setup export.`
-    : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Pin a favourite to keep it at the top and safe from the cap, rename productions with custom titles, and tag them to group them. Your API key is never stored here and history is never in the setup export.`;
+    ? `${productionHistory.length} past production(s) saved in this browser only (${pinnedCount} pinned; pinned first, then newest, max ${PRODUCTION_HISTORY_CAP} kept — the cap drops the oldest unpinned first, so pinned favourites stay; if all ${PRODUCTION_HISTORY_CAP} are pinned, unpin or delete one to make room for new productions). Pin keeps a favourite at the top; rename one with a custom title (blank restores its film idea as the heading), add a private note to it, or tag it to group and filter it; Restore puts one back on screen; Reuse as new draft loads one's idea (and recorded provider/model) into the composer as a fresh draft, original unchanged; your API key is never stored here and history (pins, titles, private notes and tags included) is never in the setup export.`
+    : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Pin a favourite to keep it at the top and safe from the cap, rename productions with custom titles, add private notes, and tag them to group them. Your API key is never stored here and history is never in the setup export.`;
   if (els.productionHistoryFilterStatus)
     els.productionHistoryFilterStatus.textContent =
       historyFilterStatusText(productionHistory.length, visible.length, query, mode, pinnedOnly, tag, sort);
@@ -2563,6 +2661,7 @@ function renderProductionHistory(){
       return `<div class="history-compare-card"><h5>${label}</h5>`
         + `<p><strong>${esc(s.displayTitle || "(no idea text)")}</strong></p>`
         + (s.customTitle ? `<p>Idea: ${esc(s.idea || "(no idea text)")}</p>` : "")
+        + (s.privateNote ? `<p>Private note: ${esc(s.privateNote)}</p>` : "")
         + `<p>${esc(new Date(s.createdAt).toLocaleString())} · ${s.mode === "live" ? "Live" : "Demo"}`
         + `${s.providerLabel ? ` (${esc(s.providerLabel)})` : ""}${s.model ? ` · ${esc(s.model)}` : ""}</p>`
         + `<p>Judge: ${esc(s.verdict || "not recorded")} · ${s.documentCount} document(s)`
@@ -2625,6 +2724,12 @@ function renderProductionHistory(){
           <button data-history-title-save="${esc(entry.id)}" title="Save this custom title (blank clears it and restores the film idea as the heading; secret-looking text is dropped/redacted — never paste a key as a title)" ${running ? "disabled" : ""}>Save title</button>
           ${entry.customTitle ? `<button data-history-title-clear="${esc(entry.id)}" title="Clear the custom title and restore the film idea as the heading" ${running ? "disabled" : ""}>Clear title</button>` : ""}
         </span>
+        ${entry.privateNote ? `<span class="history-note"><strong>Private note:</strong> ${esc(entry.privateNote)}</span>` : ""}
+        <span class="history-note-edit">
+          <textarea rows="3" data-history-note-input="${esc(entry.id)}" placeholder="Private note (optional, max ${PRODUCTION_NOTE_MAX_LENGTH} chars; Ctrl+Enter to save; blank clears it)" aria-label="Private note for this production (blank clears it)" autocomplete="off" ${running ? "disabled" : ""}>${esc(entry.privateNote)}</textarea>
+          <button data-history-note-save="${esc(entry.id)}" title="Save this private note (blank clears it; secret-looking text is dropped/redacted — never paste a key in a note)" ${running ? "disabled" : ""}>Save note</button>
+          ${entry.privateNote ? `<button data-history-note-clear="${esc(entry.id)}" title="Clear the private note on this production" ${running ? "disabled" : ""}>Clear note</button>` : ""}
+        </span>
         <span class="history-tag-edit">
           <input type="text" data-history-tags-input="${esc(entry.id)}" value="${esc(productionTagsText(entry.tags))}" placeholder="Tags, comma separated (max ${PRODUCTION_TAG_MAX_COUNT}, ${PRODUCTION_TAG_MAX_LENGTH} chars each)" aria-label="Tags for this production, comma separated" autocomplete="off" ${running ? "disabled" : ""}>
           <button data-history-tags-save="${esc(entry.id)}" title="Save these tags (edit the list to add or remove tags; secret-looking tags are dropped)" ${running ? "disabled" : ""}>Save tags</button>
@@ -2674,6 +2779,14 @@ function renderProductionHistory(){
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter"){ event.preventDefault(); saveHistoryEntryTitle(input.dataset.historyTitleInput); }
     }));
+  els.productionHistoryList.querySelectorAll("[data-history-note-save]").forEach(btn =>
+    btn.addEventListener("click", () => saveHistoryEntryNote(btn.dataset.historyNoteSave)));
+  els.productionHistoryList.querySelectorAll("[data-history-note-clear]").forEach(btn =>
+    btn.addEventListener("click", () => clearHistoryEntryNote(btn.dataset.historyNoteClear)));
+  els.productionHistoryList.querySelectorAll("[data-history-note-input]").forEach(input =>
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)){ event.preventDefault(); saveHistoryEntryNote(input.dataset.historyNoteInput); }
+    }));
   els.productionHistoryList.querySelectorAll("[data-history-tags-save]").forEach(btn =>
     btn.addEventListener("click", () => saveHistoryEntryTags(btn.dataset.historyTagsSave)));
   els.productionHistoryList.querySelectorAll("[data-history-tags-input]").forEach(input =>
@@ -2690,7 +2803,7 @@ function renderProductionHistory(){
 }
 function guardHistoryEdit(){
   if (!running) return false;
-  chat("Boss", "Stop the production before pinning, renaming, tagging, restoring, reusing, deleting or clearing production history.");
+  chat("Boss", "Stop the production before pinning, renaming, noting, tagging, restoring, reusing, deleting or clearing production history.");
   return true;
 }
 /* Record (or update) the production on screen. Called as each document
@@ -2708,6 +2821,7 @@ function recordProductionHistory(idea){
     pinned: existing ? existing.pinned : false,
     tags: existing ? existing.tags : [],
     customTitle: existing ? existing.customTitle : "",
+    privateNote: existing ? existing.privateNote : "",
     model: currentRunModel || (existing ? existing.model : ""),
     usageSummary: buildUsageSummary(usageDelta(usage, usageBaseline), agents, null)
       || (existing ? existing.usageSummary : null),
@@ -2781,6 +2895,47 @@ function clearHistoryEntryTitle(id){
   saveProductionHistory();
   renderProductionHistory();
   feed(`<b>Custom title cleared</b> — ${esc(new Date(entry.createdAt).toLocaleString())} is headed by its film idea again: "${esc(historyEntryDefaultTitle(entry))}". Documents on screen, project memory and your saved key are untouched.`);
+}
+/* Add/edit/clear the private note on one past production: the note
+   box holds its private note (blank clears it). Cleaned on save
+   (line breaks kept, capped, secret-looking text dropped/redacted —
+   a wholly secret-looking note is rejected and the entry is left
+   unchanged), saved only in the browser-local history store — never
+   in the setup export, never sent to a provider, never a key, no
+   network. The film idea, title, documents, pin, tags and order are
+   untouched. */
+function saveHistoryEntryNote(id){
+  if (guardHistoryEdit()) return;
+  const entry = productionHistory.find(e => e.id === id);
+  if (!entry) { renderProductionHistory(); return; }
+  const input = els.productionHistoryList
+    ? els.productionHistoryList.querySelector(`[data-history-note-input="${CSS.escape(id)}"]`) : null;
+  const rawNote = input ? input.value : "";
+  const note = cleanProductionNote(rawNote);
+  if (rawNote.trim() && !note){
+    renderProductionHistory();
+    feed(`<b>Note not saved</b> — that looked secret-like, so it was dropped whole and this production (${esc(new Date(entry.createdAt).toLocaleString())}) is unchanged. Never paste an API key in a note; your key is never stored in history.`);
+    return;
+  }
+  productionHistory = setHistoryPrivateNote(productionHistory, id, note);
+  saveProductionHistory();
+  renderProductionHistory();
+  if (note){
+    const cleanedNote = note !== rawNote.replace(/\r\n?/g, "\n").trim()
+      ? " It was cleaned on save (spacing, the length cap, or secret-looking text dropped/redacted)." : "";
+    feed(`<b>Private note saved</b> — on "${esc(historyEntryDisplayTitle(entry))}" (${esc(new Date(entry.createdAt).toLocaleString())}).${cleanedNote} The note shows on this entry in the list, search and Compare, and travels in the history backup and this production's Markdown pack (files you download) — it is saved only in this browser, never in the setup export, and never sent to a provider. Clear the note to remove it.`);
+  } else {
+    feed(`<b>Private note cleared</b> — ${esc(new Date(entry.createdAt).toLocaleString())} no longer has a note. Documents on screen, project memory and your saved key are untouched.`);
+  }
+}
+function clearHistoryEntryNote(id){
+  if (guardHistoryEdit()) return;
+  const entry = productionHistory.find(e => e.id === id);
+  if (!entry) { renderProductionHistory(); return; }
+  productionHistory = clearHistoryPrivateNote(productionHistory, id);
+  saveProductionHistory();
+  renderProductionHistory();
+  feed(`<b>Private note cleared</b> — ${esc(new Date(entry.createdAt).toLocaleString())} no longer has a note. Documents on screen, project memory and your saved key are untouched.`);
 }
 /* Add/edit/remove tags on one past production: the edit box holds the
    whole comma-separated list (edit it to add or remove), each chip has
@@ -3151,12 +3306,13 @@ els.downloadDocsBtn.addEventListener("click", () => {
     verdict: parseVerdict(documents), conversation, documents,
     tags: saved ? saved.tags : [],
     customTitle: saved ? saved.customTitle : "",
+    privateNote: saved ? saved.privateNote : "",
     usageSummary: buildUsageSummary(usage, agents, getUsagePrices()),
     usageNote: "Session meter total since the last reset, so it can include earlier productions in this session.",
     starLines: formatStarsMarkdown(starLedger)
   });
   downloadText(filename, md, "text/markdown");
-  feed(`<b>Production pack downloaded</b> — ${esc(filename)}: film idea, date, ${currentRunMode === "live" ? "provider/model, " : ""}Judge verdict, custom title and tags (when set), conversation, every document in order, usage estimate and any Judge reward stars, in one Markdown file. No API key is ever included.`);
+  feed(`<b>Production pack downloaded</b> — ${esc(filename)}: film idea, date, ${currentRunMode === "live" ? "provider/model, " : ""}Judge verdict, custom title, private note and tags (when set), conversation, every document in order, usage estimate and any Judge reward stars, in one Markdown file. No API key is ever included.`);
 });
 els.exportSetupBtn.addEventListener("click", () => {
   /* Only shareable settings are passed in — the API key is never read here. */
@@ -3222,7 +3378,7 @@ if (els.exportHistoryBackupBtn) els.exportHistoryBackupBtn.addEventListener("cli
   if (findSecretFields(backup).length) { chat("Boss", "Backup blocked: a secret-looking field slipped in. Nothing was downloaded."); return; }
   const filename = productionHistoryBackupFilename(backup.exportedAt);
   downloadText(filename, JSON.stringify(backup, null, 2) + "\n", "application/json");
-  feed(`<b>Production history backup downloaded</b> — ${esc(filename)} (${backup.entryCount} past production(s), pins, custom titles and tags included). <b>No API key included.</b> Import it in Production history on another browser to bring these productions there; history itself is unchanged.`);
+  feed(`<b>Production history backup downloaded</b> — ${esc(filename)} (${backup.entryCount} past production(s), pins, custom titles, private notes and tags included). <b>No API key included.</b> Import it in Production history on another browser to bring these productions there; history itself is unchanged.`);
 });
 if (els.importHistoryBackupInput) els.importHistoryBackupInput.addEventListener("change", async () => {
   const file = els.importHistoryBackupInput.files && els.importHistoryBackupInput.files[0];

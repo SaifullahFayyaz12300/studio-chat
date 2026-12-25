@@ -85,9 +85,10 @@ document window line by line where the provider supports streaming.
   included in the downloaded Markdown pack, and deliberately never
   included in the shareable setup export.
 - **Production pack downloads never contain your key.** The pack builder
-  picks only known display fields (custom title, idea, date, mode,
-  provider label, model name, verdict, tags, conversation, documents,
-  usage estimate, stars) — titles and tags are cleaned on the way in,
+  picks only known display fields (custom title, private note, idea,
+  date, mode, provider label, model name, verdict, tags, conversation,
+  documents, usage estimate, stars) — titles, notes and tags are
+  cleaned on the way in,
   secret-looking ones dropped/redacted;
   key/secret/token fields and the custom endpoint are ignored by
   construction, so they cannot reach the downloaded Markdown file.
@@ -95,20 +96,21 @@ document window line by line where the provider supports streaming.
   (idea, date, Demo/Live mode with provider name and, for Live runs,
   the model name and that production's estimated token usage,
   conversation, documents, custom agents, the pinned/favourite flag,
-  any custom title you set and any tags you add) are stored
+  any custom title you set, any private note you write and any tags
+  you add) are stored
   only in this browser under their own storage key, capped at 12 with
   pinned entries kept ahead of unpinned ones; secret-looking fields
   are stripped by construction before anything is stored or restored.
-  History — pins, custom titles and tags included — is deliberately
-  never included in the
-  shareable setup export, and importing a setup never touches it.
+  History — pins, custom titles, private notes and tags included — is
+  deliberately never included in the shareable setup export, and importing a setup never touches it.
 - **Production history backup never contains your key.** The separate
   history backup JSON (export/import in the Production history panel,
   for moving past productions between browsers) holds only cleaned
-  history entries — custom title, idea, date, mode/provider name,
-  conversation, documents, custom agents, verdict, stars, pins and
-  tags (cleaned: trimmed, capped, secret-looking titles/tags dropped
-  or redacted whole, before any cap could leak a key prefix);
+  history entries — custom title, private note, idea, date,
+  mode/provider name, conversation, documents, custom agents, verdict,
+  stars, pins and tags (cleaned: trimmed, capped, secret-looking
+  titles/notes/tags dropped or redacted whole, before any cap could
+  leak a key prefix);
   entries are built
   by picking known fields only, so key/secret/token fields anywhere in
   the input are stripped by construction, and secret-looking fields in
@@ -119,7 +121,7 @@ document window line by line where the provider supports streaming.
 - **Production comparison never contains your key.** Comparing two
   past productions reads only cleaned history entries (known fields
   only; secret-looking provider/model/tag values dropped whole,
-  secret-looking tokens in title/idea display text redacted) and builds its
+  secret-looking tokens in title/note/idea display text redacted) and builds its
   summary field by field, so key/secret/token fields anywhere in the
   input cannot surface. The compare selection is never stored or
   exported.
@@ -243,6 +245,25 @@ document window line by line where the provider supports streaming.
   re-rating never wipes a title, it is paused while a production
   runs, and it is local-only, so Demo mode still makes zero network
   requests.
+  **Private note** on a past production: type your own note in the
+  note box on its entry (a few lines, max 500 characters) and
+  **Save note** (or Ctrl+Enter); **Clear note** (or saving a blank
+  box) removes it. The note shows on the entry in the list, is found
+  by search, and shows in Compare and Markdown exports (a note
+  excerpt in the bulk index, a Private note section in each pack).
+  Notes are cleaned on save exactly like custom titles (line breaks
+  kept, spacing collapsed, max 500 characters, secret-looking text
+  dropped/redacted whole before the cap — a wholly secret-looking
+  note is rejected and the entry left unchanged; never paste a key
+  in a note), stored only in this browser with the history entry,
+  and they travel in the history backup (a merge never strips a
+  note: a newer copy's note wins, a noteless copy adopts the other
+  copy's) and in that production's pack download — never in the
+  setup export, and never sent to a provider. Editing a note
+  changes nothing else — idea, title, documents, pin, tags, dates
+  and order are untouched, re-running or re-rating never wipes a
+  note, it is paused while a production runs, and it is local-only,
+  so Demo mode still makes zero network requests.
   **Tags** group productions your way: each entry has a tag box —
   type short labels comma-separated and **Save tags** to add or edit
   them, × on a tag chip removes one tag, and clicking a chip filters
@@ -256,8 +277,9 @@ document window line by line where the provider supports streaming.
   while a production is running and is local-only.
   **Search / filter history** finds a past production fast: type words
   (every word must match — searched across the custom title, film
-  idea, agents,
-  document titles and text, conversation, custom agents, Judge verdict
+  idea, private
+  note, agents, document titles and text, conversation, custom
+  agents, Judge verdict
   PASS/FAIL, provider name, tags and date) and/or limit the list to
   Demo only or Live only, **Pinned only** and/or one **Tag** from the
   dropdown of tags in use (search, mode, pinned-only and tag combine —
@@ -283,7 +305,7 @@ document window line by line where the provider supports streaming.
   entries are cleaned before sorting so secret-looking fields cannot
   surface, and **Clear search** also resets the sort to Pinned first.
   **History summary** totals the productions currently shown — total,
-  Demo vs Live, pinned, tagged (with distinct-tag count), Judge
+  Demo vs Live, pinned, tagged (with distinct-tag count), with a private note, Judge
   PASS/FAIL/not-recorded with pass rate, provider and model
   breakdowns, top tags, document count, estimated tokens total (only
   from productions that recorded usage; older ones count as not
@@ -299,7 +321,7 @@ document window line by line where the provider supports streaming.
   **Compare productions** puts any two past productions side by
   side: press **Compare** on two entries (picking a third replaces
   the oldest pick, **Clear comparison** resets) to see each custom
-  title (or film idea) and idea,
+  title (or film idea), private note and idea,
   date, mode/provider/model, Judge verdict and tags, plus the
   differences — verdict same/different, document and character
   counts, stars awarded, estimated usage (a delta only when both
@@ -310,7 +332,7 @@ document window line by line where the provider supports streaming.
   the selection is view-only (never stored or exported), it is
   computed locally from cleaned history only with secret-looking
   provider/model/tag values dropped and secret-looking tokens in
-  title/idea display text redacted — **never your API key** — and the setup
+  title/note/idea display text redacted — **never your API key** — and the setup
   export still excludes history entirely.
   **Bulk actions** tick several past productions at once (checkbox
   on each entry, or **Select shown** to tick everything the current
@@ -347,8 +369,9 @@ document window line by line where the provider supports streaming.
   total, session meter since the last reset, clearly labelled an
   estimate, not a bill) and the stars summary. When the production
   on screen was renamed in Production history, its custom title is
-  in the pack too. The filename is slugified from the custom title
-  (or the idea) and date, e.g.
+  in the pack too, and a private note on that production is in the
+  pack as its own section. The filename is slugified from the custom
+  title (or the idea) and date, e.g.
   `studio-chat-lighthouse-keeper-2026-12-23.md` (accents folded, capped
   length, `production` fallback). Every entry in Production history
   also has its own **Download pack (.md)** button, so a past production
@@ -363,8 +386,8 @@ document window line by line where the provider supports streaming.
   quick clipboard copy.
 - **Production history backup export/import** — **Export history
   backup (.json, no key)** in the Production history panel saves every
-  past production (pins, custom titles and tags included) as one
-  validated JSON file
+  past production (pins, custom titles, private notes and tags
+  included) as one validated JSON file
   (`studio-chat-history-backup-YYYY-MM-DD.json`), and **Import history
   backup** brings it into another browser. This is a separate,
   deliberate file: history is still never in the shareable setup
@@ -374,7 +397,8 @@ document window line by line where the provider supports streaming.
   duplicates are skipped so importing the same backup twice changes
   nothing, a newer copy of a production updates the older one while
   keeping any pin, a custom title is never stripped (a newer copy's
-  title wins; an untitled copy adopts the other copy's title), tags
+  title wins; an untitled copy adopts the other copy's title), a
+  private note is never stripped either (same rule), tags
   from either copy are kept (union, cleaned and capped), and only the
   max-12 cap trims (oldest unpinned
   first, pinned kept). The import reports honest counts (new /
@@ -506,6 +530,18 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   (merge never strips a title), browser-local only, never the API
   key, setup export still excludes history and titles, paused while
   running, demo included with zero network.
+- **Done:** private note per past production — note box on each
+  history entry (Save note / Ctrl+Enter, Clear note or blank
+  removes it), note cleaned everywhere it is read (line breaks
+  kept, max 500 characters, secret-looking text dropped/redacted
+  whole before the cap, non-string values ignored, wholly
+  secret-looking notes rejected), shown on the entry in the list,
+  in search, Compare and Markdown exports (bulk index excerpt,
+  pack Private note section), preserved on re-record/re-rate,
+  included in the history backup export/import (merge never strips
+  a note), browser-local only, never sent to a provider, never the
+  API key, setup export still excludes history and notes, paused
+  while running, demo included with zero network.
 - **Next:** voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.
