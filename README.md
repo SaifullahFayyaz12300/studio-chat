@@ -204,6 +204,23 @@ document window line by line where the provider supports streaming.
   Pin/restore/delete/clear are paused while a production is running;
   **Download pack (.md)** is read-only, so it works any time and
   changes neither history nor the documents on screen.
+  **Reuse as new draft** starts again from a past production without
+  restoring it: its film idea is loaded into the composer as a fresh
+  draft to edit and run, plus its provider and model when that
+  production recorded them (history stores no format choice or custom
+  endpoint, so neither is invented or restored; the provider must match
+  a known provider by its stored name, a recorded model is only applied
+  with that provider, and when the original recorded no model that
+  provider's default model is used and said so; Demo productions and
+  unknown providers change only the idea). The original production is
+  clearly not modified or deleted, the documents on screen, project
+  memory, stars, your saved API key and any custom endpoint are
+  untouched, and no API key is ever restored — the draft is built from
+  the cleaned history entry only, secret-looking provider/model values
+  are dropped whole and secret-looking tokens in the idea are redacted.
+  Reusing asks before replacing a different idea already in the
+  composer, is paused while a production runs, and is local-only, so
+  Demo mode still makes zero network requests.
   **Tags** group productions your way: each entry has a tag box —
   type short labels comma-separated and **Save tags** to add or edit
   them, × on a tag chip removes one tag, and clicking a chip filters
@@ -271,6 +288,26 @@ document window line by line where the provider supports streaming.
   provider/model/tag values dropped and secret-looking tokens in
   display text redacted — **never your API key** — and the setup
   export still excludes history entirely.
+  **Bulk actions** tick several past productions at once (checkbox
+  on each entry, or **Select shown** to tick everything the current
+  search/filter/sort shows — selections accumulate across filters,
+  **Clear selection** resets): **Export selected (.md)** saves the
+  ticked productions as one Markdown file with an index plus each
+  full pack in stored order, and **Delete selected** removes only
+  the ticked entries after asking. The tick selection is view-only
+  (never stored in history, the history backup or the setup export),
+  export reads cleaned history only — **never your API key**,
+  secret-looking fields dropped — and bulk actions are local-only,
+  so Demo mode still makes zero network requests.
+  **Date groups** head the list when sorting by Pinned first, Newest
+  or Oldest: a Pinned favourites group first (Pinned-first sort only),
+  then Today / Yesterday, weekday-and-date groups inside the last
+  week, and month groups for anything older, each heading counting
+  the productions under it. Grouping follows the current
+  search/filter/sort exactly, is view-only (headings are never stored
+  in history, the history backup or the setup export), and the
+  verdict/documents/idea sorts stay a flat list so headings never
+  repeat or mislead.
   History is stored only in this browser under its own storage key,
   restored text is escaped (never injected as HTML), **your API key is
   never stored in it**, it is **never included in the setup export**,
@@ -406,6 +443,28 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   view-only (sort choice never stored in history/backup/setup export,
   stored order and cap unchanged, cleaned entries only, never the API
   key), Clear search resets sort, demo included with zero network.
+- **Done:** bulk history actions — tick several past productions
+  (checkbox per entry, Select shown accumulates across
+  search/filter/sort, Clear selection), Export selected saves them
+  as one Markdown file (index + each full pack, stored order),
+  Delete selected removes only ticked entries after confirming;
+  selection view-only, never stored/exported, cleaned entries only,
+  never API key, setup export excludes history, demo zero network.
+- **Done:** production history date groups — Pinned favourites, then
+  Today/Yesterday/weekday/month headings with counts under the
+  Pinned-first, Newest and Oldest sorts, following search/filter/sort;
+  view-only, never stored/exported, cleaned entries only, never the
+  API key, demo zero network.
+- **Done:** reuse a past production as a new draft — Reuse as new
+  draft button on each history entry loads its cleaned film idea into
+  the composer as a fresh draft, plus its recorded provider/model when
+  the provider is a known one (provider-default model when none was
+  recorded; Demo/unknown-provider entries change only the idea; no
+  format or endpoint is stored, so none is restored), asks before
+  replacing a different composer idea, and never modifies, restores or
+  deletes the original, the documents on screen, project memory, the
+  saved key or any custom endpoint; secret-looking values dropped/
+  redacted, never the API key, paused while running, demo zero network.
 - **Next:** voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.

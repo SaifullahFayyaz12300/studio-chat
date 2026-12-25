@@ -163,3 +163,11 @@ input[type="color"]{height:42px;padding:4px;cursor:pointer}
 .history-row.comparing{border-color:var(--accent2);box-shadow:inset 0 0 0 1px var(--accent2)}
 .history-compare-btn[aria-pressed="true"]{background:#12303f;color:var(--accent2);border-color:var(--accent2)}
 @media(max-width:560px){.history-compare-grid{grid-template-columns:1fr}}
+.history-bulk{background:var(--panel2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-top:10px}
+.history-bulk p{margin:0 0 6px}
+.history-bulk button{padding:4px 10px;font-size:12px}
+.history-row.bulk-selected{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.history-bulk-check{display:flex;align-items:center}
+.history-bulk-check input{width:16px;height:16px}
+.history-group-heading{margin:14px 0 2px;font-size:13px;letter-spacing:.02em;color:var(--muted);text-transform:uppercase}
+.history-group-heading:first-child{margin-top:2px}

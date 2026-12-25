@@ -44,7 +44,7 @@ let agents = [
 
 const $ = (id) => document.getElementById(id);
 const els = {};
-["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistorySearch","productionHistoryModeFilter","productionHistoryPinnedOnly","productionHistoryTagFilter","productionHistorySort","clearProductionHistoryFilterBtn","productionHistoryFilterStatus","productionHistoryStats","productionHistoryCompare","productionHistoryList","clearProductionHistoryBtn","exportHistoryBackupBtn","importHistoryBackupInput","importHistoryBackupStatus","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
+["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistorySearch","productionHistoryModeFilter","productionHistoryPinnedOnly","productionHistoryTagFilter","productionHistorySort","clearProductionHistoryFilterBtn","productionHistoryFilterStatus","productionHistoryStats","productionHistoryCompare","productionHistoryBulkStatus","selectShownHistoryBulkBtn","clearHistoryBulkBtn","exportHistoryBulkBtn","deleteHistoryBulkBtn","productionHistoryList","clearProductionHistoryBtn","exportHistoryBackupBtn","importHistoryBackupInput","importHistoryBackupStatus","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
   .forEach(id => els[id] = $(id));
 
 let running = false, abortController = null;
@@ -62,6 +62,7 @@ let usageBaseline = {}; // session-meter snapshot at run start, for per-producti
 let starsUnlocked = false; // true once Judge's document has landed
 let editingCustomAgentId = null; // custom agent loaded into the form, or null when adding
 let historyCompareSelection = []; // up to 2 history ids picked for comparison; view-only, never stored
+let historyBulkSelection = []; // history ids ticked for bulk export/delete; view-only, never stored/exported
 
 function esc(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function sleep(ms){ return new Promise(r => setTimeout(r, ms)); }
@@ -1235,6 +1236,76 @@ function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sor
     : `No past productions ${what} (0 of ${total} shown). Clear the search to see them all — nothing was deleted.`;
 }
 
+/* Date grouping is a view over cleaned history only, like search/sort:
+   headings are computed for display from each entry's cleaned createdAt
+   and are never stored in history, the history backup or the setup
+   export, and there is no key anywhere near them (entries are cleaned
+   first, known fields only, so poisoned group/key fields are dropped).
+   Only the date-ordered sorts group: "pinned" shows one Pinned
+   favourites heading, then date groups for the rest; "newest"/"oldest"
+   group purely by date (a pinned favourite keeps its badge inside its
+   date group). Verdict/documents/idea sorts stay a flat list, because
+   date headings there would repeat and mislead. Labels use the local
+   calendar: Today/Yesterday, weekday + date inside the last week
+   (either direction, so Oldest reads naturally too), then month + year
+   for anything older or further ahead. */
+const HISTORY_GROUPED_SORTS = ["pinned", "newest", "oldest"];
+function historyLocalDayStart(date){
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+function historyDateGroup(entry, now){
+  const when = new Date(entry && entry.createdAt);
+  const reference = now instanceof Date && !isNaN(now) ? now : new Date();
+  if (isNaN(when)) return { key: "undated", label: "Date not recorded" };
+  const dayMs = 24 * 60 * 60 * 1000;
+  const daysAgo = Math.round(
+    (historyLocalDayStart(reference) - historyLocalDayStart(when)) / dayMs);
+  const full = when.toLocaleDateString("en-GB",
+    { weekday: "long", day: "numeric", month: "long" });
+  if (daysAgo === 0) return { key: "today", label: `Today — ${full}` };
+  if (daysAgo === -1) return { key: "tomorrow", label: `Tomorrow — ${full}` };
+  if (daysAgo === 1) return { key: "yesterday", label: `Yesterday — ${full}` };
+  if (Math.abs(daysAgo) < 7)
+    return { key: `day-${when.getFullYear()}-${when.getMonth()}-${when.getDate()}`,
+      label: full };
+  return { key: `month-${when.getFullYear()}-${when.getMonth()}`,
+    label: when.toLocaleDateString("en-GB", { month: "long", year: "numeric" }) };
+}
+function historyEntryGroup(entry, sort, now){
+  const wanted = cleanHistorySort(sort);
+  if (!HISTORY_GROUPED_SORTS.includes(wanted)) return null;
+  if (wanted === "pinned" && entry && entry.pinned === true)
+    return { key: "pinned", label: "Pinned favourites" };
+  return historyDateGroup(entry, now);
+}
+/* Group an already-filtered, already-sorted visible list for display.
+   Order is preserved exactly; only consecutive entries sharing a group
+   merge, so headings always match the order on screen. Ungrouped sorts
+   return one heading-less group. Input is cleaned first and never
+   mutated. */
+function groupProductionHistory(entries, sort, now){
+  /* Clean each entry (known fields only) WITHOUT cleanHistoryList's
+     pinned-first sort/cap: the caller's visible order is the order. */
+  const seen = new Set();
+  const cleaned = (Array.isArray(entries) ? entries : [])
+    .map(raw => cleanHistoryEntry(raw))
+    .filter(entry => entry && !seen.has(entry.id) && seen.add(entry.id));
+  const groups = [];
+  for (const entry of cleaned){
+    const group = historyEntryGroup(entry, sort, now);
+    const key = group ? group.key : "";
+    const last = groups[groups.length - 1];
+    if (last && last.key === key) last.entries.push(entry);
+    else groups.push({ key, label: group ? group.label : "", entries: [entry] });
+  }
+  return groups;
+}
+function historyGroupHeadingText(group){
+  if (!group || !group.label) return "";
+  const count = Array.isArray(group.entries) ? group.entries.length : 0;
+  return `${group.label} (${count} production${count === 1 ? "" : "s"})`;
+}
+
 /* History summary/stats: a read-only view over CLEANED history only.
    Entries pass through cleanHistoryList first (known fields only,
    secret-looking provider/model/tag values already dropped), and the
@@ -1488,6 +1559,165 @@ function formatProductionComparisonLines(comparison){
       + `(${comparison.daysApart} day(s) apart) · pinned: `
       + `${a.pinned ? "yes" : "no"} vs ${b.pinned ? "yes" : "no"}`
   ];
+}
+
+/* Bulk actions over past productions: tick several entries, export
+   them as one Markdown file, or delete them together. The selection
+   is view-only (never stored in history, the backup or the setup
+   export, and never a key); export reads CLEANED entries only via
+   the same pack builder as Download pack, so secret-looking fields
+   in raw input can never appear; delete returns the remaining
+   cleaned list and how many were removed. Zero network requests. */
+function cleanHistoryBulkSelection(selection, entries){
+  const ids = new Set(cleanHistoryList(entries).map(e => e.id));
+  const out = [];
+  (Array.isArray(selection) ? selection : []).forEach(value => {
+    const id = cleanString(value, 80);
+    if (id && ids.has(id) && !out.includes(id)) out.push(id);
+  });
+  return out;
+}
+function toggleHistoryBulkSelection(selection, entries, id){
+  const current = cleanHistoryBulkSelection(selection, entries);
+  const wanted = cleanString(id, 80);
+  if (!cleanHistoryList(entries).some(e => e.id === wanted)) return current;
+  return current.includes(wanted)
+    ? current.filter(x => x !== wanted) : [...current, wanted];
+}
+/* Add every currently shown production to the selection (union with
+   what was already ticked, so filtering then selecting accumulates). */
+function selectShownHistoryBulk(selection, entries, shownEntries){
+  const current = cleanHistoryBulkSelection(selection, entries);
+  cleanHistoryList(shownEntries).forEach(entry => {
+    if (!current.includes(entry.id)) current.push(entry.id);
+  });
+  return cleanHistoryBulkSelection(current, entries);
+}
+function removeHistoryEntries(entries, selection){
+  const cleaned = cleanHistoryList(entries);
+  const picked = new Set(cleanHistoryBulkSelection(selection, cleaned));
+  const remaining = cleaned.filter(e => !picked.has(e.id));
+  return { entries: remaining, removed: cleaned.length - remaining.length };
+}
+function bulkHistoryEntries(entries, selection){
+  const picked = new Set(cleanHistoryBulkSelection(selection, entries));
+  return cleanHistoryList(entries).filter(e => picked.has(e.id));
+}
+function buildBulkHistoryMarkdown(entries, selection, exportedAt){
+  const picked = bulkHistoryEntries(entries, selection);
+  if (!picked.length) return { count: 0, markdown: "" };
+  const date = cleanPackDate(exportedAt).slice(0, 10);
+  const lines = ["# Studio Chat — Selected Productions", "",
+    `${picked.length} past production(s) exported together`
+    + (date ? ` on ${date}` : "") + ". Each production below is its "
+    + "full pack: film idea, date, mode/provider, Judge verdict, "
+    + "conversation and documents in order.", "",
+    ...picked.map((entry, i) =>
+      `${i + 1}. ${cleanPackLine(entry.idea, 160) || "(no idea text)"} `
+      + `(${entry.createdAt.slice(0, 10)}, ${entry.mode === "live" ? "Live" : "Demo"}`
+      + `${entry.verdict ? `, Judge ${entry.verdict}` : ""})`),
+    ""];
+  picked.forEach((entry, i) => {
+    lines.push("---", "", `## Production ${i + 1} of ${picked.length}`, "",
+      buildProductionPack(productionPackInputFromHistory(entry, exportedAt)));
+  });
+  lines.push("---", "",
+    "_Exported from Studio Chat production history. This file never "
+    + "contains an API key: keys stay in the owner's browser and are "
+    + "sent only to the provider they chose._", "");
+  return { count: picked.length, markdown: lines.join("\n") };
+}
+function bulkHistoryFilename(exportedAt, count){
+  const date = cleanPackDate(exportedAt).slice(0, 10) || new Date().toISOString().slice(0, 10);
+  const n = Number.isInteger(count) && count > 0 ? count : 0;
+  return `studio-chat-selected-productions-${n}-${date}.md`;
+}
+function historyBulkStatusText(selectedCount, shownCount, totalCount){
+  if (!totalCount) return "Tick productions to export or delete several at once — past productions will appear here.";
+  if (!selectedCount)
+    return `No productions ticked. Tick entries (or Select shown) to export ${shownCount} shown production(s) as one Markdown file, or delete several at once. The tick selection is view-only: never stored or exported.`;
+  return `${selectedCount} production(s) ticked for bulk actions. Export saves them as one Markdown file (no API key); Delete selected removes only the ticked entries. The tick selection is view-only: never stored or exported.`;
+}
+
+/* Reuse as new draft: start a FRESH production from a past one without
+   restoring it. The draft is built from the CLEANED history entry only
+   (known fields picked by cleanHistoryEntry, so an API key or any
+   secret-looking field in the raw input is dropped by construction),
+   secret-looking tokens inside the idea text are redacted the same way
+   as in Compare, and secret-looking provider/model values were already
+   dropped whole by the history cleaner. History stores no format choice
+   and no endpoint, so neither is invented or restored: the only setup
+   choices carried over are the provider (matched by its stored display
+   label, or id, against the known provider catalogue passed in — an
+   unknown label applies nothing) and, only when that provider matched,
+   the recorded model name (a model recorded for another provider is
+   never applied to the current one; when the original recorded no
+   model, the matched provider's default model is used instead and
+   labelled as such). Demo productions carry no provider/model, so
+   reusing one changes only the idea. Building a draft reads history
+   and mutates nothing — the original entry, its pin/tags/documents,
+   project memory and the documents on screen are untouched, no key is
+   read or restored, and it makes zero network requests. Returns null
+   when there is no usable cleaned entry or no idea to reuse. */
+function historyProviderIdFromLabel(label, providers){
+  const wanted = cleanHistoryProviderLabel(label).toLowerCase();
+  if (!wanted || !providers || typeof providers !== "object") return "";
+  for (const [id, provider] of Object.entries(providers)){
+    if (!provider || typeof provider !== "object") continue;
+    if (id.toLowerCase() === wanted
+        || cleanHistoryProviderLabel(provider.label).toLowerCase() === wanted)
+      return id;
+  }
+  return "";
+}
+function buildHistoryReuseDraft(rawEntry, providers){
+  const entry = cleanHistoryEntry(rawEntry);
+  if (!entry || !entry.idea) return null;
+  const idea = redactCompareText(entry.idea, PROJECT_MEMORY_CAPS.idea);
+  if (!idea) return null;
+  const provider = entry.mode === "live"
+    ? historyProviderIdFromLabel(entry.providerLabel, providers) : "";
+  const recordedModel = provider ? cleanHistoryModel(entry.model) : "";
+  const catalogue = providers && typeof providers === "object" ? providers : {};
+  const defaultModel = provider && catalogue[provider]
+    ? cleanHistoryModel(catalogue[provider].model) : "";
+  return {
+    sourceId: entry.id,
+    sourceCreatedAt: entry.createdAt,
+    idea,
+    ideaRedacted: idea !== entry.idea,
+    mode: entry.mode,
+    provider,
+    providerLabel: provider
+      ? cleanHistoryProviderLabel(catalogue[provider].label) : "",
+    model: recordedModel || defaultModel,
+    modelSource: recordedModel ? "recorded"
+      : (defaultModel ? "provider-default" : "")
+  };
+}
+/* Plain-words result of loading a draft, for the feed/chat. Says what
+   was set, what was left alone, and that the original is unchanged. */
+function historyReuseDraftStatusText(draft){
+  if (!draft) return "That production has no film idea to reuse as a new draft.";
+  const setup = draft.provider
+    ? `Provider set to ${draft.providerLabel || draft.provider}`
+      + (draft.model
+        ? `, model set to ${draft.model}`
+          + (draft.modelSource === "provider-default"
+            ? " (that provider's default — the original recorded no model)" : "")
+        : ", model left blank (that provider has no default model)")
+      + ". "
+    : draft.mode === "live"
+      ? "Its provider was not recorded as a known provider, so your provider and model settings were left unchanged. "
+      : "It was a Demo production, so your provider and model settings were left unchanged. ";
+  return `New draft loaded from the ${draft.sourceCreatedAt.slice(0, 10)} production — `
+    + "its film idea is in the composer, ready to edit and run as a fresh production. "
+    + setup
+    + (draft.ideaRedacted
+      ? "Secret-looking text in the idea was redacted before loading. " : "")
+    + "The original production is unchanged (not restored, edited or deleted); "
+    + "documents on screen, project memory, your saved API key and any custom "
+    + "endpoint were not touched, and no key was restored.";
 }
 /* HISTORY PURE END */
 
@@ -2175,7 +2405,7 @@ function renderProductionHistory(){
   const visible = filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag, sort);
   const pinnedCount = productionHistory.filter(e => e.pinned).length;
   els.productionHistoryStatus.textContent = productionHistory.length
-    ? `${productionHistory.length} past production(s) saved in this browser only (${pinnedCount} pinned; pinned first, then newest, max ${PRODUCTION_HISTORY_CAP} kept — the cap drops the oldest unpinned first, so pinned favourites stay; if all ${PRODUCTION_HISTORY_CAP} are pinned, unpin or delete one to make room for new productions). Pin keeps a favourite at the top; tag a production to group and filter it; Restore puts one back on screen; your API key is never stored here and history (pins and tags included) is never in the setup export.`
+    ? `${productionHistory.length} past production(s) saved in this browser only (${pinnedCount} pinned; pinned first, then newest, max ${PRODUCTION_HISTORY_CAP} kept — the cap drops the oldest unpinned first, so pinned favourites stay; if all ${PRODUCTION_HISTORY_CAP} are pinned, unpin or delete one to make room for new productions). Pin keeps a favourite at the top; tag a production to group and filter it; Restore puts one back on screen; Reuse as new draft loads one's idea (and recorded provider/model) into the composer as a fresh draft, original unchanged; your API key is never stored here and history (pins and tags included) is never in the setup export.`
     : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Pin a favourite to keep it at the top and safe from the cap, and tag productions to group them. Your API key is never stored here and history is never in the setup export.`;
   if (els.productionHistoryFilterStatus)
     els.productionHistoryFilterStatus.textContent =
@@ -2204,6 +2434,19 @@ function renderProductionHistory(){
      deleted/cleared, never store the selection, and allow it while a
      production runs (like Download pack). */
   historyCompareSelection = cleanHistoryCompareSelection(historyCompareSelection, productionHistory);
+  historyBulkSelection = cleanHistoryBulkSelection(historyBulkSelection, productionHistory);
+  if (els.productionHistoryBulkStatus)
+    els.productionHistoryBulkStatus.textContent =
+      historyBulkStatusText(historyBulkSelection.length, visible.length, productionHistory.length);
+  if (els.selectShownHistoryBulkBtn)
+    els.selectShownHistoryBulkBtn.disabled = !visible.length
+      || visible.every(e => historyBulkSelection.includes(e.id));
+  if (els.clearHistoryBulkBtn)
+    els.clearHistoryBulkBtn.disabled = !historyBulkSelection.length;
+  if (els.exportHistoryBulkBtn)
+    els.exportHistoryBulkBtn.disabled = !historyBulkSelection.length;
+  if (els.deleteHistoryBulkBtn)
+    els.deleteHistoryBulkBtn.disabled = running || !historyBulkSelection.length;
   if (els.productionHistoryCompare){
     const picked = historyCompareSelection
       .map(id => productionHistory.find(e => e.id === id)).filter(Boolean);
@@ -2248,11 +2491,19 @@ function renderProductionHistory(){
     els.exportHistoryBackupBtn.disabled = !productionHistory.length;
   if (els.importHistoryBackupInput)
     els.importHistoryBackupInput.disabled = running;
-  els.productionHistoryList.innerHTML = (visible.length ? visible.map(entry => {
+  const visibleGroups = groupProductionHistory(visible, sort);
+  els.productionHistoryList.innerHTML = (visible.length ? visibleGroups.map(group =>
+    (group.label
+      ? `<h5 class="history-group-heading">${esc(historyGroupHeadingText(group))}</h5>`
+      : "")
+    + group.entries.map(entry => {
     const idea = entry.idea.length > 160 ? entry.idea.slice(0, 157) + "…" : entry.idea;
     const summary = summarizeHistoryEntry(entry);
     return `
-    <div class="history-row${entry.pinned ? " pinned" : ""}${historyCompareSelection.includes(entry.id) ? " comparing" : ""}">
+    <div class="history-row${entry.pinned ? " pinned" : ""}${historyCompareSelection.includes(entry.id) ? " comparing" : ""}${historyBulkSelection.includes(entry.id) ? " bulk-selected" : ""}">
+      <label class="history-bulk-check" title="Tick for bulk export/delete (view-only, never stored)">
+        <input type="checkbox" data-history-bulk="${esc(entry.id)}" ${historyBulkSelection.includes(entry.id) ? "checked" : ""} aria-label="Select this production for bulk actions">
+      </label>
       <div class="history-main">
         <strong>${esc(idea || "(no idea text)")}</strong>
         <span>${esc(new Date(entry.createdAt).toLocaleString())} · ${esc(historySummaryText(entry))}${entry.id === currentRunId ? " · on screen now" : ""}</span>
@@ -2270,13 +2521,20 @@ function renderProductionHistory(){
         <button class="history-pin-btn" data-history-pin="${esc(entry.id)}" aria-pressed="${entry.pinned ? "true" : "false"}" title="${entry.pinned ? "Unpin this favourite" : "Pin this favourite to the top"}" ${running ? "disabled" : ""}>${entry.pinned ? "Unpin" : "Pin"}</button>
         <button class="history-compare-btn" data-history-compare="${esc(entry.id)}" aria-pressed="${historyCompareSelection.includes(entry.id) ? "true" : "false"}" title="Pick this production for side-by-side comparison (pick two; a third pick replaces the oldest; view-only, never stored)">${historyCompareSelection.includes(entry.id) ? "✓ Comparing" : "Compare"}</button>
         <button data-history-restore="${esc(entry.id)}" ${running ? "disabled" : ""}>Restore</button>
+        <button data-history-reuse="${esc(entry.id)}" title="Load this production's film idea (and its provider/model, when recorded) into the composer as a fresh draft — the original stays unchanged, nothing is restored, and no API key is ever restored" ${running || !entry.idea ? "disabled" : ""}>Reuse as new draft</button>
         <button data-history-download="${esc(entry.id)}" title="Download this production as one Markdown pack (idea, documents, verdict; no API key)">Download pack (.md)</button>
         <button data-history-delete="${esc(entry.id)}" ${running ? "disabled" : ""}>Delete</button>
       </span>
     </div>`;
-  }).join("") : (productionHistory.length
+    }).join("")).join("") : (productionHistory.length
     ? `<p class="hint history-empty">No past productions match this search/filter. Clear the search to see all ${productionHistory.length} — filtering never deletes anything.</p>`
     : ""));
+  els.productionHistoryList.querySelectorAll("[data-history-bulk]").forEach(box =>
+    box.addEventListener("change", () => {
+      historyBulkSelection = toggleHistoryBulkSelection(
+        historyBulkSelection, productionHistory, box.dataset.historyBulk);
+      renderProductionHistory();
+    }));
   els.productionHistoryList.querySelectorAll("[data-history-pin]").forEach(btn =>
     btn.addEventListener("click", () => toggleHistoryEntryPin(btn.dataset.historyPin)));
   els.productionHistoryList.querySelectorAll("[data-history-compare]").forEach(btn =>
@@ -2287,6 +2545,8 @@ function renderProductionHistory(){
     }));
   els.productionHistoryList.querySelectorAll("[data-history-restore]").forEach(btn =>
     btn.addEventListener("click", () => restoreHistoryEntry(btn.dataset.historyRestore)));
+  els.productionHistoryList.querySelectorAll("[data-history-reuse]").forEach(btn =>
+    btn.addEventListener("click", () => reuseHistoryEntryAsDraft(btn.dataset.historyReuse)));
   els.productionHistoryList.querySelectorAll("[data-history-delete]").forEach(btn =>
     btn.addEventListener("click", () => deleteHistoryEntry(btn.dataset.historyDelete)));
   els.productionHistoryList.querySelectorAll("[data-history-download]").forEach(btn =>
@@ -2307,7 +2567,7 @@ function renderProductionHistory(){
 }
 function guardHistoryEdit(){
   if (!running) return false;
-  chat("Boss", "Stop the production before pinning, tagging, restoring, deleting or clearing production history.");
+  chat("Boss", "Stop the production before pinning, tagging, restoring, reusing, deleting or clearing production history.");
   return true;
 }
 /* Record (or update) the production on screen. Called as each document
@@ -2411,6 +2671,41 @@ function restoreHistoryEntry(id){
   feed(`<b>Production restored from history</b> — ${esc(new Date(entry.createdAt).toLocaleString())}, ${esc(historySummaryText(entry))}${restoredCustoms > 0 ? `, ${restoredCustoms} custom agent(s) brought back` : ""}. Saved only in this browser; no API key was stored or needed.`);
   chat("Boss", "Restored that production from history — idea, chat and documents are back on screen. Run it again, award stars, or download the pack. Your settings and saved key were not changed.");
 }
+/* Reuse a past production as a NEW draft: its cleaned idea goes into
+   the composer and, when the original recorded a known provider, the
+   provider/model selectors are set to match (recorded model, else that
+   provider's default). This is not Restore: the original entry, its
+   pin/tags, the documents/chat on screen, project memory, stars, the
+   saved API key and any custom endpoint are all untouched, nothing is
+   re-recorded or reordered in history, and no key is restored (history
+   stores none). Paused while a production runs, because provider/model
+   are read live per agent. Local-only, so Demo stays zero-network. */
+function reuseHistoryEntryAsDraft(id){
+  if (guardHistoryEdit()) return;
+  const entry = productionHistory.find(e => e.id === id);
+  const draft = entry ? buildHistoryReuseDraft(entry, PROVIDERS) : null;
+  if (!draft) { renderProductionHistory(); return; }
+  const currentIdea = els.ideaInput.value.trim();
+  if (currentIdea && currentIdea !== draft.idea
+      && !confirm("Replace the film idea currently in the composer with this past production's idea as a new draft? The original production stays unchanged in history."))
+    return;
+  els.ideaInput.value = draft.idea;
+  if (draft.provider){
+    els.providerSelect.value = draft.provider;
+    els.modelInput.value = draft.model;
+    els.providerHint.textContent = PROVIDERS[draft.provider].hint;
+    const custom = draft.provider === "custom";
+    els.endpointInput.hidden = !custom;
+    els.endpointLabel.hidden = !custom;
+    /* Persists provider/model only in effect: saveSettings re-reads the
+       key/endpoint fields exactly as they are, so neither changes. */
+    saveSettings();
+  }
+  const status = historyReuseDraftStatusText(draft);
+  feed(`<b>Reused as new draft</b> — ${esc(status)}`);
+  chat("Boss", status + " Edit the idea if you like, then press Start production.");
+  els.ideaInput.focus();
+}
 /* Download one saved production as a single Markdown pack without
    restoring it: idea, date, mode/provider, Judge verdict, conversation
    and documents in order. Read-only and local-only (Blob), so it works
@@ -2438,9 +2733,32 @@ function clearProductionHistory(){
   if (guardHistoryEdit() || !productionHistory.length) return;
   const count = productionHistory.length;
   productionHistory = [];
+  historyBulkSelection = [];
   saveProductionHistory();
   renderProductionHistory();
   feed(`<b>Production history cleared</b> — ${count} past production(s) removed from this browser. Documents on screen, project memory, stars and your saved key are untouched.`);
+}
+
+function exportSelectedHistory(){
+  const result = buildBulkHistoryMarkdown(
+    productionHistory, historyBulkSelection, new Date().toISOString());
+  if (!result.count) { renderProductionHistory(); return; }
+  const filename = bulkHistoryFilename(new Date().toISOString(), result.count);
+  downloadText(filename, result.markdown, "text/markdown");
+  feed(`<b>Selected productions exported</b> — ${esc(filename)} (${result.count} production(s) in one Markdown file, each with idea, documents in order and Judge verdict). No API key is ever included; history, the tick selection and the documents on screen are unchanged.`);
+}
+function deleteSelectedHistory(){
+  if (guardHistoryEdit()) return;
+  const picked = bulkHistoryEntries(productionHistory, historyBulkSelection);
+  if (!picked.length) { renderProductionHistory(); return; }
+  if (!confirm(`Delete ${picked.length} ticked production(s) from history in this browser? Documents on screen, project memory and your saved key are untouched.`)) return;
+  const result = removeHistoryEntries(productionHistory, historyBulkSelection);
+  productionHistory = result.entries;
+  historyBulkSelection = [];
+  historyCompareSelection = cleanHistoryCompareSelection(historyCompareSelection, productionHistory);
+  saveProductionHistory();
+  renderProductionHistory();
+  feed(`<b>Selected productions deleted</b> — ${result.removed} past production(s) removed from this browser. ${productionHistory.length} remain. Documents on screen, project memory, stars and your saved key are untouched.`);
 }
 
 /* ---------- production flow: Boss -> Vision -> Lens -> Cut -> Memory -> customs -> Judge ---------- */
@@ -2554,6 +2872,22 @@ els.clearProjectMemoryBtn.addEventListener("click", () => {
   feed("<b>Project memory cleared</b> from this browser. The documents on screen stay until you run a new production" + (running ? ", and the running production will save again when its next document finishes." : "."));
 });
 els.clearProductionHistoryBtn.addEventListener("click", clearProductionHistory);
+if (els.selectShownHistoryBulkBtn) els.selectShownHistoryBulkBtn.addEventListener("click", () => {
+  const query = els.productionHistorySearch ? els.productionHistorySearch.value : "";
+  const mode = els.productionHistoryModeFilter ? els.productionHistoryModeFilter.value : "all";
+  const pinnedOnly = els.productionHistoryPinnedOnly ? els.productionHistoryPinnedOnly.checked : false;
+  const tag = els.productionHistoryTagFilter ? els.productionHistoryTagFilter.value : "";
+  const sort = cleanHistorySort(els.productionHistorySort ? els.productionHistorySort.value : "pinned");
+  historyBulkSelection = selectShownHistoryBulk(historyBulkSelection, productionHistory,
+    filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag, sort));
+  renderProductionHistory();
+});
+if (els.clearHistoryBulkBtn) els.clearHistoryBulkBtn.addEventListener("click", () => {
+  historyBulkSelection = [];
+  renderProductionHistory();
+});
+if (els.exportHistoryBulkBtn) els.exportHistoryBulkBtn.addEventListener("click", exportSelectedHistory);
+if (els.deleteHistoryBulkBtn) els.deleteHistoryBulkBtn.addEventListener("click", deleteSelectedHistory);
 [els.productionHistorySearch, els.productionHistoryModeFilter, els.productionHistoryPinnedOnly, els.productionHistoryTagFilter, els.productionHistorySort].forEach(el => {
   if (el) el.addEventListener("input", renderProductionHistory);
   if (el) el.addEventListener("change", renderProductionHistory);
