@@ -533,6 +533,44 @@ function productionTagsText(tags){
   return cleanProductionTags(tags).join(", ");
 }
 
+/* Custom title: an optional user-chosen name for one history
+   production, shown instead of the film idea as its heading (the idea
+   itself is never changed). Cleaned the same way everywhere it is read
+   — history store, backup file, Markdown pack, search, Compare — so a
+   poisoned input can never smuggle a key in as a "title": only plain
+   strings are accepted (objects are ignored, so {apiKey: ...} yields
+   nothing), secret-looking tokens are dropped/redacted WHOLE before
+   any length cap could truncate a pasted key into a leaking prefix
+   (known key prefixes, credential assignments, Bearer tokens, URL
+   credentials and long unbroken token-like strings), whitespace and
+   control characters are collapsed, and the result is capped in
+   length. A title that is only secret-looking text cleans to "" —
+   which is also what clearing the title box stores, restoring the
+   film idea as the default heading. Ordinary words are not punished:
+   "The Secret Garden" stays a title. Titles are browser-local history
+   data: they travel in the history backup and the production pack,
+   never in the setup export. */
+const PRODUCTION_TITLE_MAX_LENGTH = 80;
+function cleanProductionTitle(value){
+  if (typeof value !== "string") return "";
+  let title = value.replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ").trim();
+  if (!title || SECRET_FIELD.test(title)) return "";
+  title = title
+    .replace(/-----BEGIN[^-]*-----/g, "[redacted]")
+    .replace(/\bhttps?:\/\/[^\s/@]+(?::[^\s/@]*)?@/gi, "https://[redacted]@")
+    .replace(/\b(api[-_ ]?key|secret|token|password|passwd|authorization|credential|private[-_ ]?key)\b\s*(?:is|:|=)\s*\S+/gi, "$1: [redacted]")
+    .replace(/\bbearer\s+\S+/gi, "Bearer [redacted]")
+    .replace(/\b(sk-ant|sk|ghp|gho|github_pat|xai|AIza|AKIA)[-_A-Za-z0-9]{6,}\b/g, "[redacted]")
+    .replace(/\b[A-Za-z0-9_\-+/=.]{32,}\b/g, "[redacted]")
+    .replace(/\s+/g, " ").trim();
+  if (!title || SECRET_FIELD.test(title)) return "";
+  if (title.includes("[redacted]")
+      && !title.replace(/\[redacted\]/g, "").replace(/[^\p{L}\p{N}]/gu, ""))
+    return "";
+  return Array.from(title).slice(0, PRODUCTION_TITLE_MAX_LENGTH).join("").trim();
+}
+
 /* Production pack: one Markdown file for the production on screen or a
    saved history production — film idea, date, mode, provider/model and
    usage summary when present, Judge verdict, conversation, every agent
@@ -544,6 +582,12 @@ function productionTagsText(tags){
    makes zero network requests. */
 function cleanPackLine(value, max){
   return cleanString(value, max || 200).replace(/\s+/g, " ").trim();
+}
+/* A custom title in Markdown: cleaned first, then Markdown punctuation
+   escaped so a title can never become a heading, link or image embed
+   in the downloaded file. */
+function markdownTitleText(value){
+  return cleanProductionTitle(value).replace(/([\\`*_{}\[\]()<>#|])/g, "\\$1");
 }
 function cleanPackDate(value){
   const raw = cleanString(value, 40);
@@ -629,8 +673,10 @@ function buildMarkdownPack(input){
     && !SECRET_TAG_VALUE.test(rawModel) ? rawModel : "";
   const verdict = parseVerdict(docs.map(d => ({ text: String((d && d.text) || "") })), src.verdict);
   const tags = cleanProductionTags(src.tags);
+  const customTitle = cleanProductionTitle(src.customTitle);
   const lines = ["# Studio Chat — Production Pack", "", "## Film idea", "",
     idea || "_No film idea recorded._", "", "## Production details", ""];
+  if (customTitle) lines.push(`- **Title:** ${markdownTitleText(customTitle)}`);
   if (date) lines.push(`- **Date:** ${date}`);
   if (exportedAt) lines.push(`- **Pack downloaded:** ${exportedAt}`);
   if (mode) lines.push(`- **Mode:** ${mode === "live" ? "Live" : "Demo (simulated locally, zero network requests)"}`);
@@ -680,6 +726,7 @@ function productionPackInputFromHistory(entry, exportedAt){
     model: src.mode === "live" ? cleanHistoryModel(src.model) : "",
     usageSummary: cleanPackUsageSummary(src.usageSummary),
     tags: cleanProductionTags(src.tags),
+    customTitle: cleanProductionTitle(src.customTitle),
     conversation: src.conversation, documents: src.documents
   };
 }
@@ -839,6 +886,7 @@ function buildHistoryEntry(input){
     pinned: cleanHistoryPinned(src.pinned) || cleanHistoryPinned(src.favourite)
       || cleanHistoryPinned(src.favorite),
     tags: cleanProductionTags(src.tags),
+    customTitle: cleanProductionTitle(src.customTitle),
     idea: fields.idea,
     conversation: fields.conversation.slice(-PRODUCTION_HISTORY_CAPS.messages),
     documents: fields.documents.slice(0, PRODUCTION_HISTORY_CAPS.documents)
@@ -895,6 +943,10 @@ function upsertHistoryEntry(entries, rawEntry, cap){
        caller explicitly passes a tag list — an explicit empty list
        clears them, an absent one keeps the user's labels. */
     if (!("tags" in raw)) entry.tags = existing.tags;
+    /* The custom title likewise survives re-recording unless the caller
+       explicitly passes one — an explicit empty title clears it and
+       restores the film idea as the heading. */
+    if (!("customTitle" in raw)) entry.customTitle = existing.customTitle;
     /* Model/usage survive re-recording (stars, restore) when the caller
        does not supply fresh ones, so stats never lose recorded data. */
     if (!entry.model) entry.model = existing.model;
@@ -940,6 +992,34 @@ function removeHistoryTag(entries, id, tag){
   return setHistoryTags(list, entry.id,
     entry.tags.filter(t => t.toLowerCase() !== wanted));
 }
+/* Rename one past production (or clear its custom title with "").
+   Only the cleaned title changes — idea, dates, order, documents, pin
+   and tags are untouched, and nothing is exported or sent anywhere.
+   Unknown id changes nothing. */
+function setHistoryCustomTitle(entries, id, title){
+  const wanted = cleanString(id, 80);
+  return applyHistoryCap(cleanHistoryList(entries)
+    .map(e => e.id === wanted ? { ...e, customTitle: cleanProductionTitle(title) } : e));
+}
+function clearHistoryCustomTitle(entries, id){
+  return setHistoryCustomTitle(entries, id, "");
+}
+/* The default heading: the film idea itself, collapsed and truncated
+   for display, exactly as the list has always shown it. */
+function historyEntryDefaultTitle(rawEntry, max){
+  const entry = cleanHistoryEntry(rawEntry);
+  const cap = Number.isInteger(max) && max > 0 ? max : 160;
+  const idea = entry ? entry.idea.replace(/\s+/g, " ").trim() : "";
+  if (!idea) return "(no idea text)";
+  return idea.length > cap ? idea.slice(0, cap - 1) + "…" : idea;
+}
+/* What heads the entry everywhere a title/idea is shown: the custom
+   title when one is set, otherwise the default film-idea heading. */
+function historyEntryDisplayTitle(rawEntry, max){
+  const entry = cleanHistoryEntry(rawEntry);
+  return entry && entry.customTitle
+    ? entry.customTitle : historyEntryDefaultTitle(entry, max);
+}
 /* Every tag in use, de-duplicated case-insensitively (first spelling
    wins) and sorted, for the filter dropdown. */
 function historyTagOptions(entries){
@@ -953,7 +1033,7 @@ function summarizeHistoryEntry(rawEntry){
   const entry = cleanHistoryEntry(rawEntry);
   if (!entry) return { documentCount: 0, agents: [], titles: [], totalChars: 0,
     starsAwarded: 0, ratedDocuments: 0, verdict: null, mode: "demo", providerLabel: "",
-    pinned: false, tags: [] };
+    pinned: false, tags: [], customTitle: "", displayTitle: "(no idea text)" };
   const agents = [], titles = [];
   let totalChars = 0, starsAwarded = 0, ratedDocuments = 0;
   entry.documents.forEach(d => {
@@ -965,7 +1045,8 @@ function summarizeHistoryEntry(rawEntry){
   return { documentCount: entry.documents.length, agents, titles, totalChars,
     starsAwarded, ratedDocuments, verdict: entry.verdict,
     mode: entry.mode, providerLabel: entry.providerLabel, pinned: entry.pinned,
-    tags: entry.tags };
+    tags: entry.tags, customTitle: entry.customTitle,
+    displayTitle: historyEntryDisplayTitle(entry) };
 }
 function historySummaryText(rawEntry){
   const s = summarizeHistoryEntry(rawEntry);
@@ -1016,6 +1097,7 @@ function cleanHistoryBackupEntries(list){
     byId.set(entry.id, { ...newer, pinned: existing.pinned || entry.pinned,
       model: newer.model || existing.model || entry.model,
       usageSummary: newer.usageSummary || existing.usageSummary || entry.usageSummary,
+      customTitle: newer.customTitle || existing.customTitle || entry.customTitle,
       tags: mergeProductionTags(existing.tags, entry.tags) });
   });
   return { entries: [...byId.values()], invalid, duplicates };
@@ -1080,18 +1162,24 @@ function mergeProductionHistoryBackup(existing, incoming){
     const current = byId.get(entry.id);
     if (!current) { byId.set(entry.id, entry); newIds.add(entry.id); return; }
     /* Tags union on merge (like pins are kept), so importing never
-       strips labels either copy carries. */
+       strips labels either copy carries. A custom title is likewise
+       never stripped: a newer copy's title wins, an untitled copy
+       adopts the other copy's title, and a title conflict on an
+       older/equal copy keeps the title already here. */
     const mergedTags = mergeProductionTags(current.tags, entry.tags);
     if (entry.updatedAt > current.updatedAt) {
       byId.set(entry.id, { ...entry,
         createdAt: current.createdAt < entry.createdAt ? current.createdAt : entry.createdAt,
         model: entry.model || current.model,
         usageSummary: entry.usageSummary || current.usageSummary,
+        customTitle: entry.customTitle || current.customTitle,
         pinned: current.pinned || entry.pinned, tags: mergedTags });
       updated += 1;
     } else if ((entry.pinned && !current.pinned)
-        || mergedTags.length !== current.tags.length) {
+        || mergedTags.length !== current.tags.length
+        || (!current.customTitle && entry.customTitle)) {
       byId.set(entry.id, { ...current,
+        customTitle: current.customTitle || entry.customTitle,
         pinned: current.pinned || entry.pinned, tags: mergedTags });
       updated += 1;
     } else duplicates += 1;
@@ -1133,9 +1221,11 @@ function historySearchTerms(query){
 function historyEntrySearchText(rawEntry){
   const entry = cleanHistoryEntry(rawEntry);
   if (!entry) return "";
-  const parts = [entry.idea, entry.mode, entry.providerLabel, entry.verdict || "",
+  const parts = [entry.customTitle, entry.idea, entry.mode, entry.providerLabel,
+    entry.verdict || "",
     entry.createdAt, entry.createdAt.slice(0, 10),
     entry.pinned ? "pinned favourite favorite" : "",
+    entry.customTitle ? "renamed custom title" : "",
     entry.tags.join(" ")];
   entry.documents.forEach(d => parts.push(d.agent, d.title, d.text));
   entry.conversation.forEach(m => parts.push(m.who, m.text));
@@ -1472,6 +1562,10 @@ function summarizeCompareEntry(entry){
   const usage = cleanPackUsageSummary(entry.usageSummary);
   return {
     id: entry.id,
+    customTitle: redactCompareText(entry.customTitle, PRODUCTION_TITLE_MAX_LENGTH),
+    displayTitle: entry.customTitle
+      ? redactCompareText(entry.customTitle, PRODUCTION_TITLE_MAX_LENGTH)
+      : redactCompareText(historyEntryDefaultTitle(entry, 300), 300),
     idea: redactCompareText(entry.idea, 300),
     createdAt: entry.createdAt,
     mode: entry.mode,
@@ -1535,6 +1629,11 @@ function formatProductionComparisonLines(comparison){
     `Verdict: ${a.verdict || "not recorded"} vs ${b.verdict || "not recorded"}`
       + (comparison.sameVerdict ? " (same)" : " (different)"),
     `Mode: ${modeText(a)} vs ${modeText(b)}`,
+    ...(a.customTitle || b.customTitle
+      ? [`Custom titles: ${a.customTitle || "(none — film idea shown)"} vs `
+        + `${b.customTitle || "(none — film idea shown)"}`
+        + (a.customTitle && a.customTitle === b.customTitle ? " (same)" : "")]
+      : []),
     `Documents: ${a.documentCount} vs ${b.documentCount} (${signed(comparison.documentCountDelta)}), `
       + `${num(a.totalChars)} vs ${num(b.totalChars)} characters (${signed(comparison.totalCharsDelta)})`,
     `Stars awarded: ${a.starsAwarded} on ${a.ratedDocuments} document(s) vs `
@@ -1612,10 +1711,16 @@ function buildBulkHistoryMarkdown(entries, selection, exportedAt){
     + (date ? ` on ${date}` : "") + ". Each production below is its "
     + "full pack: film idea, date, mode/provider, Judge verdict, "
     + "conversation and documents in order.", "",
-    ...picked.map((entry, i) =>
-      `${i + 1}. ${cleanPackLine(entry.idea, 160) || "(no idea text)"} `
-      + `(${entry.createdAt.slice(0, 10)}, ${entry.mode === "live" ? "Live" : "Demo"}`
-      + `${entry.verdict ? `, Judge ${entry.verdict}` : ""})`),
+    ...picked.map((entry, i) => {
+      const idea = cleanPackLine(entry.idea, entry.customTitle ? 120 : 160);
+      const heading = entry.customTitle
+        ? markdownTitleText(entry.customTitle)
+          + (idea ? ` — ${idea}` : " — (no idea text)")
+        : (idea || "(no idea text)");
+      return `${i + 1}. ${heading} `
+        + `(${entry.createdAt.slice(0, 10)}, ${entry.mode === "live" ? "Live" : "Demo"}`
+        + `${entry.verdict ? `, Judge ${entry.verdict}` : ""})`;
+    }),
     ""];
   picked.forEach((entry, i) => {
     lines.push("---", "", `## Production ${i + 1} of ${picked.length}`, "",
@@ -1684,6 +1789,7 @@ function buildHistoryReuseDraft(rawEntry, providers){
   return {
     sourceId: entry.id,
     sourceCreatedAt: entry.createdAt,
+    sourceTitle: entry.customTitle,
     idea,
     ideaRedacted: idea !== entry.idea,
     mode: entry.mode,
@@ -1710,7 +1816,9 @@ function historyReuseDraftStatusText(draft){
     : draft.mode === "live"
       ? "Its provider was not recorded as a known provider, so your provider and model settings were left unchanged. "
       : "It was a Demo production, so your provider and model settings were left unchanged. ";
-  return `New draft loaded from the ${draft.sourceCreatedAt.slice(0, 10)} production — `
+  return `New draft loaded from ${draft.sourceTitle
+      ? `"${draft.sourceTitle}" (the ${draft.sourceCreatedAt.slice(0, 10)} production)`
+      : `the ${draft.sourceCreatedAt.slice(0, 10)} production`} — `
     + "its film idea is in the composer, ready to edit and run as a fresh production. "
     + setup
     + (draft.ideaRedacted
@@ -2405,8 +2513,8 @@ function renderProductionHistory(){
   const visible = filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag, sort);
   const pinnedCount = productionHistory.filter(e => e.pinned).length;
   els.productionHistoryStatus.textContent = productionHistory.length
-    ? `${productionHistory.length} past production(s) saved in this browser only (${pinnedCount} pinned; pinned first, then newest, max ${PRODUCTION_HISTORY_CAP} kept — the cap drops the oldest unpinned first, so pinned favourites stay; if all ${PRODUCTION_HISTORY_CAP} are pinned, unpin or delete one to make room for new productions). Pin keeps a favourite at the top; tag a production to group and filter it; Restore puts one back on screen; Reuse as new draft loads one's idea (and recorded provider/model) into the composer as a fresh draft, original unchanged; your API key is never stored here and history (pins and tags included) is never in the setup export.`
-    : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Pin a favourite to keep it at the top and safe from the cap, and tag productions to group them. Your API key is never stored here and history is never in the setup export.`;
+    ? `${productionHistory.length} past production(s) saved in this browser only (${pinnedCount} pinned; pinned first, then newest, max ${PRODUCTION_HISTORY_CAP} kept — the cap drops the oldest unpinned first, so pinned favourites stay; if all ${PRODUCTION_HISTORY_CAP} are pinned, unpin or delete one to make room for new productions). Pin keeps a favourite at the top; rename one with a custom title (blank restores its film idea as the heading) or tag it to group and filter it; Restore puts one back on screen; Reuse as new draft loads one's idea (and recorded provider/model) into the composer as a fresh draft, original unchanged; your API key is never stored here and history (pins, titles and tags included) is never in the setup export.`
+    : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Pin a favourite to keep it at the top and safe from the cap, rename productions with custom titles, and tag them to group them. Your API key is never stored here and history is never in the setup export.`;
   if (els.productionHistoryFilterStatus)
     els.productionHistoryFilterStatus.textContent =
       historyFilterStatusText(productionHistory.length, visible.length, query, mode, pinnedOnly, tag, sort);
@@ -2453,7 +2561,8 @@ function renderProductionHistory(){
     const compareCard = (entry, label) => {
       const s = summarizeCompareEntry(entry);
       return `<div class="history-compare-card"><h5>${label}</h5>`
-        + `<p><strong>${esc(s.idea || "(no idea text)")}</strong></p>`
+        + `<p><strong>${esc(s.displayTitle || "(no idea text)")}</strong></p>`
+        + (s.customTitle ? `<p>Idea: ${esc(s.idea || "(no idea text)")}</p>` : "")
         + `<p>${esc(new Date(s.createdAt).toLocaleString())} · ${s.mode === "live" ? "Live" : "Demo"}`
         + `${s.providerLabel ? ` (${esc(s.providerLabel)})` : ""}${s.model ? ` · ${esc(s.model)}` : ""}</p>`
         + `<p>Judge: ${esc(s.verdict || "not recorded")} · ${s.documentCount} document(s)`
@@ -2505,11 +2614,17 @@ function renderProductionHistory(){
         <input type="checkbox" data-history-bulk="${esc(entry.id)}" ${historyBulkSelection.includes(entry.id) ? "checked" : ""} aria-label="Select this production for bulk actions">
       </label>
       <div class="history-main">
-        <strong>${esc(idea || "(no idea text)")}</strong>
+        <strong>${esc(historyEntryDisplayTitle(entry))}</strong>
+        ${entry.customTitle ? `<span>Idea: ${esc(idea || "(no idea text)")}</span>` : ""}
         <span>${esc(new Date(entry.createdAt).toLocaleString())} · ${esc(historySummaryText(entry))}${entry.id === currentRunId ? " · on screen now" : ""}</span>
         ${summary.titles.length ? `<span>Pack: ${esc(summary.titles.join(" · "))}</span>` : ""}
         ${entry.tags.length ? `<span class="history-tags">${entry.tags.map(t =>
           `<span class="history-tag"><button class="history-tag-filter" data-history-tag-filter="${esc(t)}" title="Show only productions tagged ${esc(t)}">${esc(t)}</button><button class="history-tag-remove" data-history-tag-remove="${esc(entry.id)}" data-history-tag="${esc(t)}" title="Remove tag ${esc(t)}" aria-label="Remove tag ${esc(t)}" ${running ? "disabled" : ""}>×</button></span>`).join("")}</span>` : ""}
+        <span class="history-title-edit">
+          <input type="text" data-history-title-input="${esc(entry.id)}" value="${esc(entry.customTitle)}" placeholder="Custom title (optional, max ${PRODUCTION_TITLE_MAX_LENGTH} chars; blank = film idea)" aria-label="Custom title for this production (blank restores the film idea)" autocomplete="off" ${running ? "disabled" : ""}>
+          <button data-history-title-save="${esc(entry.id)}" title="Save this custom title (blank clears it and restores the film idea as the heading; secret-looking text is dropped/redacted — never paste a key as a title)" ${running ? "disabled" : ""}>Save title</button>
+          ${entry.customTitle ? `<button data-history-title-clear="${esc(entry.id)}" title="Clear the custom title and restore the film idea as the heading" ${running ? "disabled" : ""}>Clear title</button>` : ""}
+        </span>
         <span class="history-tag-edit">
           <input type="text" data-history-tags-input="${esc(entry.id)}" value="${esc(productionTagsText(entry.tags))}" placeholder="Tags, comma separated (max ${PRODUCTION_TAG_MAX_COUNT}, ${PRODUCTION_TAG_MAX_LENGTH} chars each)" aria-label="Tags for this production, comma separated" autocomplete="off" ${running ? "disabled" : ""}>
           <button data-history-tags-save="${esc(entry.id)}" title="Save these tags (edit the list to add or remove tags; secret-looking tags are dropped)" ${running ? "disabled" : ""}>Save tags</button>
@@ -2551,6 +2666,14 @@ function renderProductionHistory(){
     btn.addEventListener("click", () => deleteHistoryEntry(btn.dataset.historyDelete)));
   els.productionHistoryList.querySelectorAll("[data-history-download]").forEach(btn =>
     btn.addEventListener("click", () => downloadHistoryEntry(btn.dataset.historyDownload)));
+  els.productionHistoryList.querySelectorAll("[data-history-title-save]").forEach(btn =>
+    btn.addEventListener("click", () => saveHistoryEntryTitle(btn.dataset.historyTitleSave)));
+  els.productionHistoryList.querySelectorAll("[data-history-title-clear]").forEach(btn =>
+    btn.addEventListener("click", () => clearHistoryEntryTitle(btn.dataset.historyTitleClear)));
+  els.productionHistoryList.querySelectorAll("[data-history-title-input]").forEach(input =>
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter"){ event.preventDefault(); saveHistoryEntryTitle(input.dataset.historyTitleInput); }
+    }));
   els.productionHistoryList.querySelectorAll("[data-history-tags-save]").forEach(btn =>
     btn.addEventListener("click", () => saveHistoryEntryTags(btn.dataset.historyTagsSave)));
   els.productionHistoryList.querySelectorAll("[data-history-tags-input]").forEach(input =>
@@ -2567,7 +2690,7 @@ function renderProductionHistory(){
 }
 function guardHistoryEdit(){
   if (!running) return false;
-  chat("Boss", "Stop the production before pinning, tagging, restoring, reusing, deleting or clearing production history.");
+  chat("Boss", "Stop the production before pinning, renaming, tagging, restoring, reusing, deleting or clearing production history.");
   return true;
 }
 /* Record (or update) the production on screen. Called as each document
@@ -2584,6 +2707,7 @@ function recordProductionHistory(idea){
     providerLabel: currentRunProviderLabel || (existing ? existing.providerLabel : ""),
     pinned: existing ? existing.pinned : false,
     tags: existing ? existing.tags : [],
+    customTitle: existing ? existing.customTitle : "",
     model: currentRunModel || (existing ? existing.model : ""),
     usageSummary: buildUsageSummary(usageDelta(usage, usageBaseline), agents, null)
       || (existing ? existing.usageSummary : null),
@@ -2617,6 +2741,46 @@ function toggleHistoryEntryPin(id){
   feed(nowPinned && nowPinned.pinned
     ? `<b>Production pinned</b> — ${esc(new Date(entry.createdAt).toLocaleString())}, ${esc(historySummaryText(entry))}. Pinned favourites stay at the top of production history and are kept ahead of unpinned ones when the max-${PRODUCTION_HISTORY_CAP} cap trims. Saved only in this browser; pins are never in the setup export.`
     : `<b>Production unpinned</b> — ${esc(new Date(entry.createdAt).toLocaleString())}, ${esc(historySummaryText(entry))}. It is back in newest-first order and can fall off when the max-${PRODUCTION_HISTORY_CAP} cap trims. Documents on screen, project memory and your saved key are untouched.`);
+}
+/* Rename one past production: the title box holds its custom title
+   (blank clears it and restores the film idea as the heading).
+   Cleaned on save (whitespace collapsed, capped, secret-looking text
+   dropped/redacted — a wholly secret-looking title is rejected and
+   the entry is left unchanged), saved only in the browser-local
+   history store — never in the setup export, never a key, no network.
+   The film idea, documents, pin, tags and order are untouched. */
+function saveHistoryEntryTitle(id){
+  if (guardHistoryEdit()) return;
+  const entry = productionHistory.find(e => e.id === id);
+  if (!entry) { renderProductionHistory(); return; }
+  const input = els.productionHistoryList
+    ? els.productionHistoryList.querySelector(`[data-history-title-input="${CSS.escape(id)}"]`) : null;
+  const rawTitle = input ? input.value : "";
+  const title = cleanProductionTitle(rawTitle);
+  if (rawTitle.trim() && !title){
+    renderProductionHistory();
+    feed(`<b>Title not saved</b> — that looked secret-like, so it was dropped whole and this production (${esc(new Date(entry.createdAt).toLocaleString())}) is unchanged. Never paste an API key as a title; your key is never stored in history.`);
+    return;
+  }
+  productionHistory = setHistoryCustomTitle(productionHistory, id, title);
+  saveProductionHistory();
+  renderProductionHistory();
+  if (title){
+    const cleanedNote = title !== rawTitle.replace(/\s+/g, " ").trim()
+      ? " It was cleaned on save (whitespace, the length cap, or secret-looking text dropped/redacted)." : "";
+    feed(`<b>Production renamed</b> — "${esc(title)}" (${esc(new Date(entry.createdAt).toLocaleString())}).${cleanedNote} The title now heads this entry in the list, search, Compare and Markdown exports, with the film idea shown under it and unchanged. Saved only in this browser with the history entry; it travels in the history backup and the production pack, and is never in the setup export. Clear the title to restore the film idea as the heading.`);
+  } else {
+    feed(`<b>Custom title cleared</b> — ${esc(new Date(entry.createdAt).toLocaleString())} is headed by its film idea again: "${esc(historyEntryDefaultTitle(entry))}". Documents on screen, project memory and your saved key are untouched.`);
+  }
+}
+function clearHistoryEntryTitle(id){
+  if (guardHistoryEdit()) return;
+  const entry = productionHistory.find(e => e.id === id);
+  if (!entry) { renderProductionHistory(); return; }
+  productionHistory = clearHistoryCustomTitle(productionHistory, id);
+  saveProductionHistory();
+  renderProductionHistory();
+  feed(`<b>Custom title cleared</b> — ${esc(new Date(entry.createdAt).toLocaleString())} is headed by its film idea again: "${esc(historyEntryDefaultTitle(entry))}". Documents on screen, project memory and your saved key are untouched.`);
 }
 /* Add/edit/remove tags on one past production: the edit box holds the
    whole comma-separated list (edit it to add or remove), each chip has
@@ -2715,7 +2879,7 @@ function reuseHistoryEntryAsDraft(id){
 function downloadHistoryEntry(id){
   const entry = productionHistory.find(e => e.id === id);
   if (!entry) { renderProductionHistory(); return; }
-  const filename = productionPackFilename(entry.idea, entry.createdAt);
+  const filename = productionPackFilename(entry.customTitle || entry.idea, entry.createdAt);
   const md = buildProductionPack(productionPackInputFromHistory(entry, new Date().toISOString()));
   downloadText(filename, md, "text/markdown");
   feed(`<b>Production pack downloaded</b> — ${esc(filename)} (${esc(new Date(entry.createdAt).toLocaleString())}, ${esc(historySummaryText(entry))}). One Markdown file with the idea, documents in order and Judge verdict. No API key is ever included, and history and the documents on screen are unchanged.`);
@@ -2980,18 +3144,19 @@ els.downloadDocsBtn.addEventListener("click", () => {
   const idea = currentIdea || els.ideaInput.value.trim();
   const saved = productionHistory.find(e => e.id === currentRunId);
   const date = saved ? saved.createdAt : new Date().toISOString();
-  const filename = productionPackFilename(idea, date);
+  const filename = productionPackFilename(saved && saved.customTitle ? saved.customTitle : idea, date);
   const md = buildProductionPack({
     idea, date, exportedAt: new Date().toISOString(),
     mode: currentRunMode, providerLabel: currentRunProviderLabel, model: currentRunModel,
     verdict: parseVerdict(documents), conversation, documents,
     tags: saved ? saved.tags : [],
+    customTitle: saved ? saved.customTitle : "",
     usageSummary: buildUsageSummary(usage, agents, getUsagePrices()),
     usageNote: "Session meter total since the last reset, so it can include earlier productions in this session.",
     starLines: formatStarsMarkdown(starLedger)
   });
   downloadText(filename, md, "text/markdown");
-  feed(`<b>Production pack downloaded</b> — ${esc(filename)}: film idea, date, ${currentRunMode === "live" ? "provider/model, " : ""}Judge verdict, tags (when set), conversation, every document in order, usage estimate and any Judge reward stars, in one Markdown file. No API key is ever included.`);
+  feed(`<b>Production pack downloaded</b> — ${esc(filename)}: film idea, date, ${currentRunMode === "live" ? "provider/model, " : ""}Judge verdict, custom title and tags (when set), conversation, every document in order, usage estimate and any Judge reward stars, in one Markdown file. No API key is ever included.`);
 });
 els.exportSetupBtn.addEventListener("click", () => {
   /* Only shareable settings are passed in — the API key is never read here. */
@@ -3057,7 +3222,7 @@ if (els.exportHistoryBackupBtn) els.exportHistoryBackupBtn.addEventListener("cli
   if (findSecretFields(backup).length) { chat("Boss", "Backup blocked: a secret-looking field slipped in. Nothing was downloaded."); return; }
   const filename = productionHistoryBackupFilename(backup.exportedAt);
   downloadText(filename, JSON.stringify(backup, null, 2) + "\n", "application/json");
-  feed(`<b>Production history backup downloaded</b> — ${esc(filename)} (${backup.entryCount} past production(s), pins and tags included). <b>No API key included.</b> Import it in Production history on another browser to bring these productions there; history itself is unchanged.`);
+  feed(`<b>Production history backup downloaded</b> — ${esc(filename)} (${backup.entryCount} past production(s), pins, custom titles and tags included). <b>No API key included.</b> Import it in Production history on another browser to bring these productions there; history itself is unchanged.`);
 });
 if (els.importHistoryBackupInput) els.importHistoryBackupInput.addEventListener("change", async () => {
   const file = els.importHistoryBackupInput.files && els.importHistoryBackupInput.files[0];

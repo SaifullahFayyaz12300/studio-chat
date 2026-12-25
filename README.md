@@ -85,27 +85,30 @@ document window line by line where the provider supports streaming.
   included in the downloaded Markdown pack, and deliberately never
   included in the shareable setup export.
 - **Production pack downloads never contain your key.** The pack builder
-  picks only known display fields (idea, date, mode, provider label,
-  model name, verdict, tags, conversation, documents, usage estimate,
-  stars) — tags are cleaned on the way in, secret-looking ones dropped;
+  picks only known display fields (custom title, idea, date, mode,
+  provider label, model name, verdict, tags, conversation, documents,
+  usage estimate, stars) — titles and tags are cleaned on the way in,
+  secret-looking ones dropped/redacted;
   key/secret/token fields and the custom endpoint are ignored by
   construction, so they cannot reach the downloaded Markdown file.
 - **Production history never contains your key.** Past productions
   (idea, date, Demo/Live mode with provider name and, for Live runs,
   the model name and that production's estimated token usage,
-  conversation, documents, custom agents, the pinned/favourite flag
-  and any tags you add) are stored
+  conversation, documents, custom agents, the pinned/favourite flag,
+  any custom title you set and any tags you add) are stored
   only in this browser under their own storage key, capped at 12 with
   pinned entries kept ahead of unpinned ones; secret-looking fields
   are stripped by construction before anything is stored or restored.
-  History — pins and tags included — is deliberately never included in the
+  History — pins, custom titles and tags included — is deliberately
+  never included in the
   shareable setup export, and importing a setup never touches it.
 - **Production history backup never contains your key.** The separate
   history backup JSON (export/import in the Production history panel,
   for moving past productions between browsers) holds only cleaned
-  history entries — idea, date, mode/provider name, conversation,
-  documents, custom agents, verdict, stars, pins and tags (cleaned:
-  trimmed, de-duplicated, capped, secret-looking tags dropped whole);
+  history entries — custom title, idea, date, mode/provider name,
+  conversation, documents, custom agents, verdict, stars, pins and
+  tags (cleaned: trimmed, capped, secret-looking titles/tags dropped
+  or redacted whole, before any cap could leak a key prefix);
   entries are built
   by picking known fields only, so key/secret/token fields anywhere in
   the input are stripped by construction, and secret-looking fields in
@@ -116,7 +119,7 @@ document window line by line where the provider supports streaming.
 - **Production comparison never contains your key.** Comparing two
   past productions reads only cleaned history entries (known fields
   only; secret-looking provider/model/tag values dropped whole,
-  secret-looking tokens in display text redacted) and builds its
+  secret-looking tokens in title/idea display text redacted) and builds its
   summary field by field, so key/secret/token fields anywhere in the
   input cannot surface. The compare selection is never stored or
   exported.
@@ -221,6 +224,25 @@ document window line by line where the provider supports streaming.
   Reusing asks before replacing a different idea already in the
   composer, is paused while a production runs, and is local-only, so
   Demo mode still makes zero network requests.
+  **Rename** a past production with the custom-title box on its
+  entry: type a title and **Save title** (or press Enter), and the
+  title heads the entry in the list — with the film idea shown under
+  it, unchanged — and in search results, Compare and Markdown exports
+  (bulk index, each pack's Title line, and the pack filename slug).
+  Titles are cleaned on save (whitespace collapsed, max 80
+  characters, secret-looking text dropped/redacted whole before the
+  cap — a wholly secret-looking title is rejected and the entry left
+  unchanged; never paste a key as a title), stored only in this
+  browser with the history entry, and they travel in the history
+  backup (a merge never strips a title: a newer copy's title wins, an
+  untitled copy adopts the other copy's) and in that production's
+  pack download — never in the setup export. **Clear title** (or
+  saving a blank box) removes the custom title and restores the film
+  idea as the heading. Renaming changes nothing else — idea,
+  documents, pin, tags, dates and order are untouched, re-running or
+  re-rating never wipes a title, it is paused while a production
+  runs, and it is local-only, so Demo mode still makes zero network
+  requests.
   **Tags** group productions your way: each entry has a tag box —
   type short labels comma-separated and **Save tags** to add or edit
   them, × on a tag chip removes one tag, and clicking a chip filters
@@ -233,7 +255,8 @@ document window line by line where the provider supports streaming.
   or re-rating a production never wipes its tags. Tagging is paused
   while a production is running and is local-only.
   **Search / filter history** finds a past production fast: type words
-  (every word must match — searched across the film idea, agents,
+  (every word must match — searched across the custom title, film
+  idea, agents,
   document titles and text, conversation, custom agents, Judge verdict
   PASS/FAIL, provider name, tags and date) and/or limit the list to
   Demo only or Live only, **Pinned only** and/or one **Tag** from the
@@ -275,7 +298,8 @@ document window line by line where the provider supports streaming.
   export still excludes history entirely.
   **Compare productions** puts any two past productions side by
   side: press **Compare** on two entries (picking a third replaces
-  the oldest pick, **Clear comparison** resets) to see each idea,
+  the oldest pick, **Clear comparison** resets) to see each custom
+  title (or film idea) and idea,
   date, mode/provider/model, Judge verdict and tags, plus the
   differences — verdict same/different, document and character
   counts, stars awarded, estimated usage (a delta only when both
@@ -286,7 +310,7 @@ document window line by line where the provider supports streaming.
   the selection is view-only (never stored or exported), it is
   computed locally from cleaned history only with secret-looking
   provider/model/tag values dropped and secret-looking tokens in
-  display text redacted — **never your API key** — and the setup
+  title/idea display text redacted — **never your API key** — and the setup
   export still excludes history entirely.
   **Bulk actions** tick several past productions at once (checkbox
   on each entry, or **Select shown** to tick everything the current
@@ -321,8 +345,10 @@ document window line by line where the provider supports streaming.
   conversation, every agent document numbered in production order
   (with any stars awarded), a usage-summary estimate (per agent and
   total, session meter since the last reset, clearly labelled an
-  estimate, not a bill) and the stars summary. The filename is
-  slugified from the idea and date, e.g.
+  estimate, not a bill) and the stars summary. When the production
+  on screen was renamed in Production history, its custom title is
+  in the pack too. The filename is slugified from the custom title
+  (or the idea) and date, e.g.
   `studio-chat-lighthouse-keeper-2026-12-23.md` (accents folded, capped
   length, `production` fallback). Every entry in Production history
   also has its own **Download pack (.md)** button, so a past production
@@ -337,7 +363,8 @@ document window line by line where the provider supports streaming.
   quick clipboard copy.
 - **Production history backup export/import** — **Export history
   backup (.json, no key)** in the Production history panel saves every
-  past production (pins included) as one validated JSON file
+  past production (pins, custom titles and tags included) as one
+  validated JSON file
   (`studio-chat-history-backup-YYYY-MM-DD.json`), and **Import history
   backup** brings it into another browser. This is a separate,
   deliberate file: history is still never in the shareable setup
@@ -346,8 +373,10 @@ document window line by line where the provider supports streaming.
   **merges instead of replacing** — existing productions stay,
   duplicates are skipped so importing the same backup twice changes
   nothing, a newer copy of a production updates the older one while
-  keeping any pin, tags from either copy are kept (union, cleaned and
-  capped), and only the max-12 cap trims (oldest unpinned
+  keeping any pin, a custom title is never stripped (a newer copy's
+  title wins; an untitled copy adopts the other copy's title), tags
+  from either copy are kept (union, cleaned and capped), and only the
+  max-12 cap trims (oldest unpinned
   first, pinned kept). The import reports honest counts (new /
   updated / duplicates skipped / dropped by cap) and any
   secret-looking fields it stripped. **Your API key is never included
@@ -465,6 +494,18 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   deletes the original, the documents on screen, project memory, the
   saved key or any custom endpoint; secret-looking values dropped/
   redacted, never the API key, paused while running, demo zero network.
+- **Done:** rename a past production — custom-title box on each
+  history entry (Save title / Enter, Clear title restores the film
+  idea as the heading), title cleaned everywhere it is read
+  (whitespace collapsed, max 80 characters, secret-looking text
+  dropped/redacted whole before the cap, non-string values ignored,
+  wholly secret-looking titles rejected), shown as the heading in
+  the list (idea under it), search, Compare and Markdown exports
+  (bulk index, pack Title line, pack filename slug), preserved on
+  re-record/re-rate, included in the history backup export/import
+  (merge never strips a title), browser-local only, never the API
+  key, setup export still excludes history and titles, paused while
+  running, demo included with zero network.
 - **Next:** voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.

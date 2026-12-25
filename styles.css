@@ -138,9 +138,9 @@ input[type="color"]{height:42px;padding:4px;cursor:pointer}
 .history-tag button{padding:2px 4px 2px 9px;font-size:12px;color:var(--accent);background:none;border:none;cursor:pointer}
 .history-tag .history-tag-remove{padding:2px 8px 2px 2px;font-weight:700}
 .history-tag button:hover{text-decoration:underline}
-.history-tag-edit{display:flex;gap:6px;margin-top:4px}
-.history-tag-edit input{flex:1 1 auto;min-width:0;font-size:12px;padding:4px 8px}
-.history-tag-edit button{padding:4px 10px;font-size:12px;flex:0 0 auto}
+.history-tag-edit,.history-title-edit{display:flex;gap:6px;margin-top:4px}
+.history-tag-edit input,.history-title-edit input{flex:1 1 auto;min-width:0;font-size:12px;padding:4px 8px}
+.history-tag-edit button,.history-title-edit button{padding:4px 10px;font-size:12px;flex:0 0 auto}
 @media(max-width:560px){.history-filter{grid-template-columns:1fr}}
 
 /* production history summary/stats panel */
