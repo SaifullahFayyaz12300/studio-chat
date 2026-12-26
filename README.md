@@ -86,11 +86,12 @@ document window line by line where the provider supports streaming.
   included in the shareable setup export.
 - **Production pack downloads never contain your key.** The pack builder
   picks only known display fields (custom title, private note, status, priority,
-  idea, date, mode, provider label, model name, verdict, tags, conversation,
+  deadline, idea, date, mode, provider label, model name, verdict, tags, conversation,
   documents, usage estimate, stars) — titles, notes and tags are
   cleaned on the way in,
-  secret-looking ones dropped/redacted and only fixed allowlisted
-  statuses and priorities kept;
+  secret-looking ones dropped/redacted, only fixed allowlisted
+  statuses and priorities kept, and a deadline kept only when it is
+  a real calendar date in YYYY-MM-DD form;
   key/secret/token fields and the custom endpoint are ignored by
   construction, so they cannot reach the downloaded Markdown file.
 - **Production history never contains your key.** Past productions
@@ -98,22 +99,23 @@ document window line by line where the provider supports streaming.
   the model name and that production's estimated token usage,
   conversation, documents, custom agents, the pinned/favourite flag,
   any custom title you set, any private note you write, any workflow
-  status you set, any priority you set and any tags you add) are stored
+  status you set, any priority you set, any deadline you set and any tags you add) are stored
   only in this browser under their own storage key, capped at 12 with
   pinned entries kept ahead of unpinned ones; secret-looking fields
   are stripped by construction before anything is stored or restored.
-  History — pins, custom titles, private notes, statuses, priorities and tags
+  History — pins, custom titles, private notes, statuses, priorities, deadlines and tags
   included — is
   deliberately never included in the shareable setup export, and importing a setup never touches it.
 - **Production history backup never contains your key.** The separate
   history backup JSON (export/import in the Production history panel,
   for moving past productions between browsers) holds only cleaned
-  history entries — custom title, private note, status, priority, idea, date,
+  history entries — custom title, private note, status, priority, deadline, idea, date,
   mode/provider name, conversation, documents, custom agents, verdict,
   stars, pins and tags (cleaned: trimmed, capped, secret-looking
   titles/notes/tags dropped or redacted whole, before any cap could
-  leak a key prefix, and statuses and priorities kept only when they
-  match the fixed allowlists);
+  leak a key prefix, statuses and priorities kept only when they
+  match the fixed allowlists, and deadlines kept only as real
+  YYYY-MM-DD calendar dates);
   entries are built
   by picking known fields only, so key/secret/token fields anywhere in
   the input are stripped by construction, and secret-looking fields in
@@ -125,7 +127,8 @@ document window line by line where the provider supports streaming.
   past productions reads only cleaned history entries (known fields
   only; secret-looking provider/model/tag values dropped whole,
   secret-looking tokens in title/note/idea display text redacted) and builds its
-  summary field by field (status and priority only from the fixed allowlists), so
+  summary field by field (status and priority only from the fixed allowlists,
+  deadline only as a real YYYY-MM-DD date), so
   key/secret/token fields anywhere in the input cannot surface. The compare selection is never stored or
   exported.
 
@@ -312,6 +315,30 @@ document window line by line where the provider supports streaming.
   or re-rating never wipes a priority, it is paused while a
   production runs, and it is local-only, so Demo mode still makes
   zero network requests.
+  **Deadline** sets when a production is due: pick a date in the
+  Deadline date input on its entry (**Clear**, or an empty date,
+  removes it). The entry shows a badge — **Overdue**, **Due today**,
+  or **Due** with the date, worked out against your local calendar
+  day — it is found by search (search the date, or "overdue"), limits
+  the list via the **Deadline** filter (**Overdue**, **Due today**,
+  **Upcoming**, or **No deadline** — combining with search, mode,
+  Pinned only, tag, status and priority, and **Clear search** resets
+  it), is totalled in the History summary, and shows in Compare and
+  Markdown exports (bulk index and each pack's Deadline line). Only
+  a real calendar date in exact YYYY-MM-DD form is ever stored: the
+  value is cleaned everywhere it is read, so other formats,
+  datetimes, impossible dates, non-string values and secret-looking
+  text — never paste a key as a deadline — clean to no deadline.
+  Deadlines are stored only in this browser with the history entry,
+  travel in the history backup (a merge never strips a deadline: a
+  newer copy's deadline wins, an unset copy adopts the other
+  copy's) and in that production's pack download — never in the
+  setup export, and never sent to a provider. Changing a deadline
+  changes nothing else — idea, title, note, status, priority,
+  documents, pin, tags, dates and order are untouched, re-running
+  or re-rating never wipes a deadline, it is paused while a
+  production runs, and it is local-only, so Demo mode still makes
+  zero network requests.
   **Tags** group productions your way: each entry has a tag box —
   type short labels comma-separated and **Save tags** to add or edit
   them, × on a tag chip removes one tag, and clicking a chip filters
@@ -326,16 +353,18 @@ document window line by line where the provider supports streaming.
   **Search / filter history** finds a past production fast: type words
   (every word must match — searched across the custom title, film
   idea, private
-  note, status, priority, agents, document titles and text, conversation, custom
+  note, status, priority, deadline, agents, document titles and text, conversation, custom
   agents, Judge verdict
   PASS/FAIL, provider name, tags and date) and/or limit the list to
   Demo only or Live only, **Pinned only**, one **Tag** from the
   dropdown of tags in use, one **Status** (or **No status set**)
-  and/or one **Priority** (or **No priority set**) (search, mode,
-  pinned-only, tag, status and priority combine — all must pass),
+  and/or one **Priority** (or **No priority set**) and/or one
+  **Deadline** (**Overdue**, **Due today**, **Upcoming** or **No
+  deadline**) (search, mode, pinned-only, tag, status, priority and
+  deadline combine — all must pass),
   with a live "showing X of Y" count and a **Clear search** button
   that also clears the pinned-only tick, the tag filter, the status
-  filter and the priority filter.
+  filter, the priority filter and the deadline filter.
   Filtering is view-only — it never deletes or changes stored
   history, project memory, settings or your key, the search text itself
   is never saved anywhere, and it works in Demo mode with zero network
@@ -344,7 +373,7 @@ document window line by line where the provider supports streaming.
   order, the default), **Newest first**, **Oldest first**, **Judge
   verdict** (PASS, then FAIL, then not recorded), **Most documents** or
   **Longest idea**. Sorting combines with search, Demo/Live,
-  Pinned-only, tag, status and priority (filters pick the set, sort orders it).
+  Pinned-only, tag, status, priority and deadline (filters pick the set, sort orders it).
   Newest/Oldest are pure date order — a pinned favourite keeps its
   PINNED badge but not the top slot, so use Pinned first or Pinned only
   to keep favourites on top — while verdict/documents/idea sorts keep
@@ -357,7 +386,8 @@ document window line by line where the provider supports streaming.
   **History summary** totals the productions currently shown — total,
   Demo vs Live, pinned, tagged (with distinct-tag count), with a private note, workflow
   statuses (in workflow order, plus how many have no status set),
-  priorities (low to urgent, plus how many have no priority set), Judge
+  priorities (low to urgent, plus how many have no priority set),
+  deadlines (overdue, due today, upcoming, and how many have no deadline), Judge
   PASS/FAIL/not-recorded with pass rate, provider and model
   breakdowns, top tags, document count, estimated tokens total (only
   from productions that recorded usage; older ones count as not
@@ -373,9 +403,9 @@ document window line by line where the provider supports streaming.
   **Compare productions** puts any two past productions side by
   side: press **Compare** on two entries (picking a third replaces
   the oldest pick, **Clear comparison** resets) to see each custom
-  title (or film idea), private note, status, priority and idea,
+  title (or film idea), private note, status, priority, deadline and idea,
   date, mode/provider/model, Judge verdict and tags, plus the
-  differences — verdict, status and priority same/different, document and character
+  differences — verdict, status, priority and deadline same/different, document and character
   counts, stars awarded, estimated usage (a delta only when both
   productions recorded usage, never invented), shared vs unique
   tags, agents, document titles and custom agents, idea wording
@@ -384,7 +414,8 @@ document window line by line where the provider supports streaming.
   the selection is view-only (never stored or exported), it is
   computed locally from cleaned history only with secret-looking
   provider/model/tag values dropped, status and priority kept only
-  from the fixed allowlists and secret-looking tokens in
+  from the fixed allowlists, deadlines kept only as real YYYY-MM-DD
+  dates and secret-looking tokens in
   title/note/idea display text redacted — **never your API key** — and the setup
   export still excludes history entirely.
   **Bulk actions** tick several past productions at once (checkbox
@@ -416,7 +447,7 @@ document window line by line where the provider supports streaming.
   under the document window saves the production on screen as one
   Markdown file: film idea, date, mode, provider and model (captured at
   run start; Demo packs say no provider), Judge verdict, any workflow
-  status, priority and any tags set on that production up top,
+  status, priority, deadline and any tags set on that production up top,
   conversation, every agent document numbered in production order
   (with any stars awarded), a usage-summary estimate (per agent and
   total, session meter since the last reset, clearly labelled an
@@ -440,7 +471,7 @@ document window line by line where the provider supports streaming.
 - **Production history backup export/import** — **Export history
   backup (.json, no key)** in the Production history panel saves every
   past production (pins, custom titles, private notes, statuses,
-  priorities and tags included) as one validated JSON file
+  priorities, deadlines and tags included) as one validated JSON file
   (`studio-chat-history-backup-YYYY-MM-DD.json`), and **Import history
   backup** brings it into another browser. This is a separate,
   deliberate file: history is still never in the shareable setup
@@ -453,7 +484,8 @@ document window line by line where the provider supports streaming.
   title wins; an untitled copy adopts the other copy's title), a
   private note is never stripped either (same rule), a workflow
   status is never stripped either (same rule), a priority is never
-  stripped either (same rule), tags
+  stripped either (same rule), a deadline is never stripped either
+  (same rule), tags
   from either copy are kept (union, cleaned and capped), and only the
   max-12 cap trims (oldest unpinned
   first, pinned kept). The import reports honest counts (new /
@@ -624,6 +656,20 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   to a provider, never the API key, setup export still excludes
   history and priorities, paused while running, demo included with
   zero network.
+- **Done:** due date / deadline per past production — Deadline date
+  input on each history entry (Clear removes it), badge showing
+  Overdue / Due today / Due with the date, Deadline filter
+  (Overdue / Due today / Upcoming / No deadline, combining with
+  search + Demo/Live + Pinned only + tag + status + priority, Clear
+  search resets it), deadline in search, History summary counts,
+  Compare and Markdown exports (bulk index, pack Deadline line),
+  cleaned everywhere it is read (only real YYYY-MM-DD calendar
+  dates accepted; invalid, non-string and secret-looking values
+  clean to no deadline), preserved on re-record/re-rate, included
+  in the history backup export/import (merge never strips a
+  deadline), browser-local only, never sent to a provider, never
+  the API key, setup export still excludes history and deadlines,
+  paused while running, demo included with zero network.
 - **Next:** voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.

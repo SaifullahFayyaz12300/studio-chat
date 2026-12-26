@@ -44,7 +44,7 @@ let agents = [
 
 const $ = (id) => document.getElementById(id);
 const els = {};
-["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistorySearch","productionHistoryModeFilter","productionHistoryPinnedOnly","productionHistoryTagFilter","productionHistoryStatusFilter","productionHistoryPriorityFilter","productionHistorySort","clearProductionHistoryFilterBtn","productionHistoryFilterStatus","productionHistoryStats","productionHistoryCompare","productionHistoryBulkStatus","selectShownHistoryBulkBtn","clearHistoryBulkBtn","exportHistoryBulkBtn","deleteHistoryBulkBtn","productionHistoryList","clearProductionHistoryBtn","exportHistoryBackupBtn","importHistoryBackupInput","importHistoryBackupStatus","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
+["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistorySearch","productionHistoryModeFilter","productionHistoryPinnedOnly","productionHistoryTagFilter","productionHistoryStatusFilter","productionHistoryPriorityFilter","productionHistoryDueDateFilter","productionHistorySort","clearProductionHistoryFilterBtn","productionHistoryFilterStatus","productionHistoryStats","productionHistoryCompare","productionHistoryBulkStatus","selectShownHistoryBulkBtn","clearHistoryBulkBtn","exportHistoryBulkBtn","deleteHistoryBulkBtn","productionHistoryList","clearProductionHistoryBtn","exportHistoryBackupBtn","importHistoryBackupInput","importHistoryBackupStatus","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
   .forEach(id => els[id] = $(id));
 
 let running = false, abortController = null;
@@ -710,6 +710,71 @@ function cleanHistoryPriorityFilter(value){
   return cleanProductionPriority(value) || "all";
 }
 
+/* Production due date / deadline: an optional calendar date one
+   history production is due by, separate from its workflow status
+   and priority. Cleaned the same way everywhere it is read — history
+   store, backup file, Markdown pack, search, filter, stats, Compare
+   — so a poisoned input can never smuggle anything in as a
+   "deadline": only a plain string holding a real calendar date in
+   exact YYYY-MM-DD form is accepted (objects/numbers are ignored,
+   so {apiKey: ...} or 20261226 yields nothing), and anything else —
+   other formats, datetimes, impossible dates like 2026-02-30,
+   secret-looking text, a pasted key — cleans to "" (no deadline),
+   which is also what clearing the date input stores. Deadlines are
+   browser-local history data: they travel in the history backup and
+   the production pack, never in the setup export, and are never
+   sent to a provider. Overdue/today/upcoming are computed against
+   the local calendar day at read time and are never stored. */
+function cleanProductionDueDate(value){
+  if (typeof value !== "string") return "";
+  const raw = value.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (!match) return "";
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  if (year < 1 || month < 1 || month > 12 || day < 1) return "";
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30,
+    31, 31, 30, 31, 30, 31][month - 1];
+  return day <= daysInMonth ? raw : "";
+}
+/* Local calendar day as YYYY-MM-DD. Accepts a Date, an already-clean
+   YYYY-MM-DD string (for tests/callers pinning "today"), or nothing
+   for the real local today. */
+function localDateString(now){
+  const pinned = cleanProductionDueDate(now);
+  if (pinned) return pinned;
+  const date = now instanceof Date && !isNaN(now) ? now : new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+function productionDueDateState(value, now){
+  const due = cleanProductionDueDate(value);
+  if (!due) return "";
+  const today = localDateString(now);
+  return due < today ? "overdue" : due === today ? "today" : "upcoming";
+}
+function productionDueDateLabel(value, now){
+  const due = cleanProductionDueDate(value);
+  if (!due) return "";
+  const state = productionDueDateState(due, now);
+  return state === "overdue" ? `Overdue — due ${due}`
+    : state === "today" ? `Due today — ${due}` : `Due ${due}`;
+}
+/* Deadline filter: "all" (default), "overdue", "today" (due today),
+   "upcoming" (due after today), or "unset" (no deadline).
+   Junk/secret-looking values clean to "all". */
+const PRODUCTION_DUE_DATE_FILTERS = ["all", "overdue", "today", "upcoming", "unset"];
+function cleanHistoryDueDateFilter(value){
+  if (typeof value !== "string") return "all";
+  const key = value.trim().toLowerCase()
+    .replace(/[\s_]+/g, "-").replace(/-{2,}/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (PRODUCTION_DUE_DATE_FILTERS.includes(key)) return key;
+  if (key === "due-today") return "today";
+  if (key === "no-deadline" || key === "none") return "unset";
+  return "all";
+}
+
 /* Production pack: one Markdown file for the production on screen or a
    saved history production — film idea, date, mode, provider/model and
    usage summary when present, Judge verdict, conversation, every agent
@@ -816,6 +881,7 @@ function buildMarkdownPack(input){
   const privateNote = cleanProductionNote(src.privateNote);
   const productionStatus = cleanProductionStatus(src.productionStatus);
   const productionPriority = cleanProductionPriority(src.productionPriority);
+  const productionDueDate = cleanProductionDueDate(src.productionDueDate);
   const lines = ["# Studio Chat — Production Pack", "", "## Film idea", "",
     idea || "_No film idea recorded._", "", "## Production details", ""];
   if (customTitle) lines.push(`- **Title:** ${markdownTitleText(customTitle)}`);
@@ -830,6 +896,8 @@ function buildMarkdownPack(input){
     lines.push(`- **Status:** ${productionStatusLabel(productionStatus)}`);
   if (productionPriority)
     lines.push(`- **Priority:** ${productionPriorityLabel(productionPriority)}`);
+  if (productionDueDate)
+    lines.push(`- **Deadline:** ${productionDueDate}`);
   if (tags.length) lines.push(`- **Tags:** ${tags.join(", ")}`);
   lines.push(`- **Documents:** ${docs.length}` +
     (docs.length ? ` (${docs.map(d => cleanPackLine(d && d.agent, 80) || "Agent").join(" → ")})` : ""), "");
@@ -879,6 +947,7 @@ function productionPackInputFromHistory(entry, exportedAt){
     privateNote: cleanProductionNote(src.privateNote),
     productionStatus: cleanProductionStatus(src.productionStatus),
     productionPriority: cleanProductionPriority(src.productionPriority),
+    productionDueDate: cleanProductionDueDate(src.productionDueDate),
     conversation: src.conversation, documents: src.documents
   };
 }
@@ -1042,6 +1111,7 @@ function buildHistoryEntry(input){
     privateNote: cleanProductionNote(src.privateNote),
     productionStatus: cleanProductionStatus(src.productionStatus),
     productionPriority: cleanProductionPriority(src.productionPriority),
+    productionDueDate: cleanProductionDueDate(src.productionDueDate),
     idea: fields.idea,
     conversation: fields.conversation.slice(-PRODUCTION_HISTORY_CAPS.messages),
     documents: fields.documents.slice(0, PRODUCTION_HISTORY_CAPS.documents)
@@ -1115,6 +1185,11 @@ function upsertHistoryEntry(entries, rawEntry, cap){
        clears it back to no priority set. */
     if (!("productionPriority" in raw))
       entry.productionPriority = existing.productionPriority;
+    /* The deadline likewise survives re-recording unless the caller
+       explicitly passes one — an explicit empty/invalid deadline
+       clears it back to no deadline. */
+    if (!("productionDueDate" in raw))
+      entry.productionDueDate = existing.productionDueDate;
     /* Model/usage survive re-recording (stars, restore) when the caller
        does not supply fresh ones, so stats never lose recorded data. */
     if (!entry.model) entry.model = existing.model;
@@ -1210,6 +1285,20 @@ function setHistoryProductionPriority(entries, id, priority){
 function clearHistoryProductionPriority(entries, id){
   return setHistoryProductionPriority(entries, id, "");
 }
+/* Set/clear the due date / deadline on one past production (clear
+   with ""). Only the cleaned YYYY-MM-DD date changes — idea, title,
+   note, status, priority, dates, order, documents, pin and tags are
+   untouched, and nothing is exported or sent anywhere. Unknown id
+   changes nothing. */
+function setHistoryProductionDueDate(entries, id, dueDate){
+  const wanted = cleanString(id, 80);
+  return applyHistoryCap(cleanHistoryList(entries)
+    .map(e => e.id === wanted
+      ? { ...e, productionDueDate: cleanProductionDueDate(dueDate) } : e));
+}
+function clearHistoryProductionDueDate(entries, id){
+  return setHistoryProductionDueDate(entries, id, "");
+}
 /* The default heading: the film idea itself, collapsed and truncated
    for display, exactly as the list has always shown it. */
 function historyEntryDefaultTitle(rawEntry, max){
@@ -1240,7 +1329,7 @@ function summarizeHistoryEntry(rawEntry){
   if (!entry) return { documentCount: 0, agents: [], titles: [], totalChars: 0,
     starsAwarded: 0, ratedDocuments: 0, verdict: null, mode: "demo", providerLabel: "",
     pinned: false, tags: [], customTitle: "", privateNote: "",
-    productionStatus: "", productionPriority: "",
+    productionStatus: "", productionPriority: "", productionDueDate: "",
     displayTitle: "(no idea text)" };
   const agents = [], titles = [];
   let totalChars = 0, starsAwarded = 0, ratedDocuments = 0;
@@ -1256,6 +1345,7 @@ function summarizeHistoryEntry(rawEntry){
     tags: entry.tags, customTitle: entry.customTitle, privateNote: entry.privateNote,
     productionStatus: entry.productionStatus,
     productionPriority: entry.productionPriority,
+    productionDueDate: entry.productionDueDate,
     displayTitle: historyEntryDisplayTitle(entry) };
 }
 function historySummaryText(rawEntry){
@@ -1266,6 +1356,7 @@ function historySummaryText(rawEntry){
     `${s.documentCount} document(s)` + (s.agents.length ? ` (${s.agents.join(", ")})` : "")];
   if (s.productionStatus) parts.push(`Status: ${productionStatusLabel(s.productionStatus)}`);
   if (s.productionPriority) parts.push(`Priority: ${productionPriorityLabel(s.productionPriority)}`);
+  if (s.productionDueDate) parts.push(`Deadline: ${productionDueDateLabel(s.productionDueDate)}`);
   if (s.verdict) parts.push(`Judge: ${s.verdict}`);
   if (s.ratedDocuments) parts.push(`${s.starsAwarded} star(s) awarded`);
   return parts.join(" · ");
@@ -1315,6 +1406,8 @@ function cleanHistoryBackupEntries(list){
         || entry.productionStatus,
       productionPriority: newer.productionPriority || existing.productionPriority
         || entry.productionPriority,
+      productionDueDate: newer.productionDueDate || existing.productionDueDate
+        || entry.productionDueDate,
       tags: mergeProductionTags(existing.tags, entry.tags) });
   });
   return { entries: [...byId.values()], invalid, duplicates };
@@ -1389,7 +1482,7 @@ function mergeProductionHistoryBackup(existing, incoming){
        status follows the same rule too: newer copy's status wins, an
        unset copy adopts the other copy's status, and a status
        conflict on an older/equal copy keeps the status already here.
-       The priority follows the same rule too. */
+       The priority and the deadline follow the same rule too. */
     const mergedTags = mergeProductionTags(current.tags, entry.tags);
     if (entry.updatedAt > current.updatedAt) {
       byId.set(entry.id, { ...entry,
@@ -1400,6 +1493,7 @@ function mergeProductionHistoryBackup(existing, incoming){
         privateNote: entry.privateNote || current.privateNote,
         productionStatus: entry.productionStatus || current.productionStatus,
         productionPriority: entry.productionPriority || current.productionPriority,
+        productionDueDate: entry.productionDueDate || current.productionDueDate,
         pinned: current.pinned || entry.pinned, tags: mergedTags });
       updated += 1;
     } else if ((entry.pinned && !current.pinned)
@@ -1407,12 +1501,14 @@ function mergeProductionHistoryBackup(existing, incoming){
         || (!current.customTitle && entry.customTitle)
         || (!current.privateNote && entry.privateNote)
         || (!current.productionStatus && entry.productionStatus)
-        || (!current.productionPriority && entry.productionPriority)) {
+        || (!current.productionPriority && entry.productionPriority)
+        || (!current.productionDueDate && entry.productionDueDate)) {
       byId.set(entry.id, { ...current,
         customTitle: current.customTitle || entry.customTitle,
         privateNote: current.privateNote || entry.privateNote,
         productionStatus: current.productionStatus || entry.productionStatus,
         productionPriority: current.productionPriority || entry.productionPriority,
+        productionDueDate: current.productionDueDate || entry.productionDueDate,
         pinned: current.pinned || entry.pinned, tags: mergedTags });
       updated += 1;
     } else duplicates += 1;
@@ -1457,6 +1553,8 @@ function historyEntrySearchText(rawEntry){
   const parts = [entry.customTitle, entry.privateNote, entry.idea, entry.mode, entry.providerLabel,
     entry.productionStatus, productionStatusLabel(entry.productionStatus),
     entry.productionPriority, productionPriorityLabel(entry.productionPriority),
+    entry.productionDueDate, productionDueDateLabel(entry.productionDueDate),
+    productionDueDateState(entry.productionDueDate),
     entry.verdict || "",
     entry.createdAt, entry.createdAt.slice(0, 10),
     entry.pinned ? "pinned favourite favorite" : "",
@@ -1464,13 +1562,14 @@ function historyEntrySearchText(rawEntry){
     entry.privateNote ? "private note noted" : "",
     entry.productionStatus ? "status workflow" : "",
     entry.productionPriority ? "priority" : "",
+    entry.productionDueDate ? "deadline due date" : "",
     entry.tags.join(" ")];
   entry.documents.forEach(d => parts.push(d.agent, d.title, d.text));
   entry.conversation.forEach(m => parts.push(m.who, m.text));
   entry.customAgents.forEach(a => parts.push(a.name, a.role, a.label));
   return parts.join("\n").toLowerCase();
 }
-function matchesHistoryFilter(rawEntry, query, mode, pinnedOnly, tag, statusFilter, priorityFilter){
+function matchesHistoryFilter(rawEntry, query, mode, pinnedOnly, tag, statusFilter, priorityFilter, dueDateFilter, now){
   const entry = cleanHistoryEntry(rawEntry);
   if (!entry) return false;
   const wanted = cleanHistoryFilterMode(mode);
@@ -1487,6 +1586,11 @@ function matchesHistoryFilter(rawEntry, query, mode, pinnedOnly, tag, statusFilt
   if (wantedPriority === "unset" && entry.productionPriority) return false;
   if (wantedPriority !== "all" && wantedPriority !== "unset"
       && entry.productionPriority !== wantedPriority) return false;
+  const wantedDueDate = cleanHistoryDueDateFilter(dueDateFilter);
+  if (wantedDueDate === "unset" && entry.productionDueDate) return false;
+  if (wantedDueDate !== "all" && wantedDueDate !== "unset"
+      && productionDueDateState(entry.productionDueDate, now) !== wantedDueDate)
+    return false;
   const terms = historySearchTerms(query);
   if (!terms.length) return true;
   const haystack = historyEntrySearchText(entry);
@@ -1495,9 +1599,9 @@ function matchesHistoryFilter(rawEntry, query, mode, pinnedOnly, tag, statusFilt
 /* Filtered view keeps the stored pinned-first, then newest order and the
    cap; search, mode and pinned-only combine (all must pass), and the
    underlying history list is returned untouched when nothing is filtered. */
-function filterProductionHistory(entries, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter){
+function filterProductionHistory(entries, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter, dueDateFilter, now){
   return sortProductionHistory(cleanHistoryList(entries)
-    .filter(entry => matchesHistoryFilter(entry, query, mode, pinnedOnly, tag, statusFilter, priorityFilter)), sort);
+    .filter(entry => matchesHistoryFilter(entry, query, mode, pinnedOnly, tag, statusFilter, priorityFilter, dueDateFilter, now)), sort);
 }
 /* Sorting is a view over cleaned history only, exactly like search/filter:
    it reorders a copy for display and never mutates, stores or exports
@@ -1554,17 +1658,18 @@ function sortProductionHistory(entries, sort){
   return cleanHistoryList(entries)
     .sort((a, b) => compareHistoryEntriesBySort(a, b, sort));
 }
-function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter){
+function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter, dueDateFilter){
   const terms = historySearchTerms(query);
   const wanted = cleanHistoryFilterMode(mode);
   const pinned = cleanHistoryPinnedOnly(pinnedOnly);
   const wantedTag = cleanProductionTagFilter(tag);
   const wantedStatus = cleanHistoryStatusFilter(statusFilter);
   const wantedPriority = cleanHistoryPriorityFilter(priorityFilter);
+  const wantedDueDate = cleanHistoryDueDateFilter(dueDateFilter);
   if (!total) return "Nothing to search yet — past productions will appear here.";
   const sortLabel = historySortLabel(sort).toLowerCase();
-  if (!terms.length && wanted === "all" && !pinned && !wantedTag && wantedStatus === "all" && wantedPriority === "all")
-    return `Showing all ${total} past production(s), sorted ${sortLabel}. Search words must all match (title, private note, status, priority, idea, agents, documents, chat, verdict, tags or date); sorting is view-only and is never saved.`;
+  if (!terms.length && wanted === "all" && !pinned && !wantedTag && wantedStatus === "all" && wantedPriority === "all" && wantedDueDate === "all")
+    return `Showing all ${total} past production(s), sorted ${sortLabel}. Search words must all match (title, private note, status, priority, deadline, idea, agents, documents, chat, verdict, tags or date); sorting is view-only and is never saved.`;
   const what = [terms.length ? `matching "${terms.join(" ")}"` : "",
     wanted !== "all" ? (wanted === "live" ? "Live only" : "Demo only") : "",
     pinned ? "Pinned only" : "",
@@ -1572,7 +1677,11 @@ function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sor
     wantedStatus === "unset" ? "with no status set"
       : wantedStatus !== "all" ? `status ${productionStatusLabel(wantedStatus)}` : "",
     wantedPriority === "unset" ? "with no priority set"
-      : wantedPriority !== "all" ? `priority ${productionPriorityLabel(wantedPriority)}` : ""
+      : wantedPriority !== "all" ? `priority ${productionPriorityLabel(wantedPriority)}` : "",
+    wantedDueDate === "unset" ? "with no deadline"
+      : wantedDueDate === "overdue" ? "overdue"
+      : wantedDueDate === "today" ? "due today"
+      : wantedDueDate === "upcoming" ? "due upcoming" : ""
     ].filter(Boolean).join(", ");
   return shown
     ? `Showing ${shown} of ${total} past production(s) ${what}, sorted ${sortLabel}. Clear the search to see them all — filtering and sorting never delete or change history.`
@@ -1663,12 +1772,13 @@ function historyStatsBreakdown(counts){
     .sort((a, b) => b.count - a.count
       || a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
 }
-function computeProductionHistoryStats(entries){
+function computeProductionHistoryStats(entries, now){
   const list = cleanHistoryList(entries);
   const stats = {
     total: list.length, demo: 0, live: 0,
     pinned: 0, unpinned: 0, tagged: 0, untagged: 0, distinctTags: 0, noted: 0,
     statuses: [], statusUnset: 0, priorities: [], priorityUnset: 0,
+    dueDates: { overdue: 0, today: 0, upcoming: 0, unset: 0 },
     verdicts: { pass: 0, fail: 0, none: 0, judged: 0, passRate: null },
     providers: [], models: [], topTags: [],
     documents: 0,
@@ -1692,6 +1802,9 @@ function computeProductionHistoryStats(entries){
       const label = productionPriorityLabel(entry.productionPriority);
       priorityCounts.set(label, (priorityCounts.get(label) || 0) + 1);
     } else stats.priorityUnset += 1;
+    const dueState = productionDueDateState(entry.productionDueDate, now);
+    if (dueState) stats.dueDates[dueState] += 1;
+    else stats.dueDates.unset += 1;
     entry.tags.forEach(tag => {
       const key = tag.toLowerCase();
       const seen = tagCounts.get(key);
@@ -1762,6 +1875,10 @@ function formatProductionHistoryStatsLines(stats){
       + ` · no status set: ${s.statusUnset || 0}`,
     `Priorities: ${(s.priorities && s.priorities.length) ? breakdown(s.priorities) : "none set yet"}`
       + ` · no priority set: ${s.priorityUnset || 0}`,
+    `Deadlines: overdue ${(s.dueDates && s.dueDates.overdue) || 0}`
+      + ` · due today ${(s.dueDates && s.dueDates.today) || 0}`
+      + ` · upcoming ${(s.dueDates && s.dueDates.upcoming) || 0}`
+      + ` · no deadline ${(s.dueDates && s.dueDates.unset) || 0}`,
     `Judge verdicts: PASS ${s.verdicts.pass} · FAIL ${s.verdicts.fail} · not recorded ${s.verdicts.none}`
       + (s.verdicts.passRate === null ? "" : ` (${s.verdicts.passRate}% pass of judged)`),
     `Providers: ${breakdown(s.providers)}`,
@@ -1844,6 +1961,7 @@ function summarizeCompareEntry(entry){
     privateNote: redactCompareText(cleanProductionNote(entry.privateNote), PRODUCTION_NOTE_MAX_LENGTH),
     productionStatus: cleanProductionStatus(entry.productionStatus),
     productionPriority: cleanProductionPriority(entry.productionPriority),
+    productionDueDate: cleanProductionDueDate(entry.productionDueDate),
     displayTitle: entry.customTitle
       ? redactCompareText(entry.customTitle, PRODUCTION_TITLE_MAX_LENGTH)
       : redactCompareText(historyEntryDefaultTitle(entry, 300), 300),
@@ -1880,6 +1998,7 @@ function buildProductionComparison(rawA, rawB){
     sameMode: left.mode === right.mode,
     sameStatus: left.productionStatus === right.productionStatus,
     samePriority: left.productionPriority === right.productionPriority,
+    sameDueDate: left.productionDueDate === right.productionDueDate,
     sameVerdict: left.verdict === right.verdict,
     tags: compareSetOverlap(left.tags, right.tags),
     agents: compareSetOverlap(left.agents, right.agents),
@@ -1921,6 +2040,11 @@ function formatProductionComparisonLines(comparison){
       ? [`Priority: ${productionPriorityLabel(a.productionPriority) || "(no priority set)"} vs `
         + `${productionPriorityLabel(b.productionPriority) || "(no priority set)"}`
         + (comparison.samePriority ? " (same)" : " (different)")]
+      : []),
+    ...((a.productionDueDate || b.productionDueDate)
+      ? [`Deadline: ${productionDueDateLabel(a.productionDueDate) || "(no deadline)"} vs `
+        + `${productionDueDateLabel(b.productionDueDate) || "(no deadline)"}`
+        + (comparison.sameDueDate ? " (same)" : " (different)")]
       : []),
     ...(a.customTitle || b.customTitle
       ? [`Custom titles: ${a.customTitle || "(none — film idea shown)"} vs `
@@ -2023,7 +2147,8 @@ function buildBulkHistoryMarkdown(entries, selection, exportedAt){
         + `(${entry.createdAt.slice(0, 10)}, ${entry.mode === "live" ? "Live" : "Demo"}`
         + `${entry.verdict ? `, Judge ${entry.verdict}` : ""}`
         + `${entry.productionStatus ? `, Status: ${productionStatusLabel(entry.productionStatus)}` : ""}`
-        + `${entry.productionPriority ? `, Priority: ${productionPriorityLabel(entry.productionPriority)}` : ""})`
+        + `${entry.productionPriority ? `, Priority: ${productionPriorityLabel(entry.productionPriority)}` : ""}`
+        + `${entry.productionDueDate ? `, Deadline: ${entry.productionDueDate}` : ""})`
         + (noteExcerpt ? ` — Note: ${noteExcerpt}` : "");
     }),
     ""];
@@ -2825,14 +2950,20 @@ function renderProductionHistory(){
     els.productionHistoryPriorityFilter ? els.productionHistoryPriorityFilter.value : "all");
   if (els.productionHistoryPriorityFilter)
     els.productionHistoryPriorityFilter.value = priorityFilter;
-  const visible = filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter);
+  /* Deadline filter is view-only like the rest; junk cleans to all.
+     Overdue/today/upcoming are worked out against the local day. */
+  const dueDateFilter = cleanHistoryDueDateFilter(
+    els.productionHistoryDueDateFilter ? els.productionHistoryDueDateFilter.value : "all");
+  if (els.productionHistoryDueDateFilter)
+    els.productionHistoryDueDateFilter.value = dueDateFilter;
+  const visible = filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter, dueDateFilter);
   const pinnedCount = productionHistory.filter(e => e.pinned).length;
   els.productionHistoryStatus.textContent = productionHistory.length
-    ? `${productionHistory.length} past production(s) saved in this browser only (${pinnedCount} pinned; pinned first, then newest, max ${PRODUCTION_HISTORY_CAP} kept — the cap drops the oldest unpinned first, so pinned favourites stay; if all ${PRODUCTION_HISTORY_CAP} are pinned, unpin or delete one to make room for new productions). Pin keeps a favourite at the top; rename one with a custom title (blank restores its film idea as the heading), add a private note to it, set its workflow status (Idea to Done, or Shelved), set its priority (Low to Urgent), or tag it to group and filter it; Restore puts one back on screen; Reuse as new draft loads one's idea (and recorded provider/model) into the composer as a fresh draft, original unchanged; your API key is never stored here and history (pins, titles, private notes, statuses, priorities and tags included) is never in the setup export.`
-    : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Pin a favourite to keep it at the top and safe from the cap, rename productions with custom titles, add private notes, set workflow statuses and priorities, and tag them to group them. Your API key is never stored here and history is never in the setup export.`;
+    ? `${productionHistory.length} past production(s) saved in this browser only (${pinnedCount} pinned; pinned first, then newest, max ${PRODUCTION_HISTORY_CAP} kept — the cap drops the oldest unpinned first, so pinned favourites stay; if all ${PRODUCTION_HISTORY_CAP} are pinned, unpin or delete one to make room for new productions). Pin keeps a favourite at the top; rename one with a custom title (blank restores its film idea as the heading), add a private note to it, set its workflow status (Idea to Done, or Shelved), set its priority (Low to Urgent), set its deadline (due date), or tag it to group and filter it; Restore puts one back on screen; Reuse as new draft loads one's idea (and recorded provider/model) into the composer as a fresh draft, original unchanged; your API key is never stored here and history (pins, titles, private notes, statuses, priorities, deadlines and tags included) is never in the setup export.`
+    : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Pin a favourite to keep it at the top and safe from the cap, rename productions with custom titles, add private notes, set workflow statuses, priorities and deadlines, and tag them to group them. Your API key is never stored here and history is never in the setup export.`;
   if (els.productionHistoryFilterStatus)
     els.productionHistoryFilterStatus.textContent =
-      historyFilterStatusText(productionHistory.length, visible.length, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter);
+      historyFilterStatusText(productionHistory.length, visible.length, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter, dueDateFilter);
   if (els.productionHistoryStats){
     /* Stats follow the filter: the main block describes the productions
        currently shown, and when a filter hides some, the all-history
@@ -2851,7 +2982,7 @@ function renderProductionHistory(){
             ? `<p class="history-stats-scope">All history (${allStats.total} production(s)): `
               + `${esc(formatProductionHistoryStatsLines(allStats).join(" · "))}</p>` : "")
         + `<p class="hint">Computed locally from the history saved in this browser — never your API key, never in the setup export, zero network requests.</p>`
-      : `<h4>History summary</h4><p class="hint">No past productions yet — totals (Demo/Live, pinned, tags, statuses, priorities, verdicts, providers, models, estimated tokens, date range) will appear here.</p>`;
+      : `<h4>History summary</h4><p class="hint">No past productions yet — totals (Demo/Live, pinned, tags, statuses, priorities, deadlines, verdicts, providers, models, estimated tokens, date range) will appear here.</p>`;
   }
   /* Comparison is a read-only view: prune picks whose production was
      deleted/cleared, never store the selection, and allow it while a
@@ -2881,6 +3012,7 @@ function renderProductionHistory(){
         + (s.privateNote ? `<p>Private note: ${esc(s.privateNote)}</p>` : "")
         + (s.productionStatus ? `<p>Status: ${esc(productionStatusLabel(s.productionStatus))}</p>` : "")
         + (s.productionPriority ? `<p>Priority: ${esc(productionPriorityLabel(s.productionPriority))}</p>` : "")
+        + (s.productionDueDate ? `<p>Deadline: ${esc(productionDueDateLabel(s.productionDueDate))}</p>` : "")
         + `<p>${esc(new Date(s.createdAt).toLocaleString())} · ${s.mode === "live" ? "Live" : "Demo"}`
         + `${s.providerLabel ? ` (${esc(s.providerLabel)})` : ""}${s.model ? ` · ${esc(s.model)}` : ""}</p>`
         + `<p>Judge: ${esc(s.verdict || "not recorded")} · ${s.documentCount} document(s)`
@@ -2910,7 +3042,7 @@ function renderProductionHistory(){
   }
   if (els.clearProductionHistoryFilterBtn)
     els.clearProductionHistoryFilterBtn.disabled =
-      !historySearchTerms(query).length && cleanHistoryFilterMode(mode) === "all" && !pinnedOnly && !tag && statusFilter === "all" && priorityFilter === "all" && sort === "pinned";
+      !historySearchTerms(query).length && cleanHistoryFilterMode(mode) === "all" && !pinnedOnly && !tag && statusFilter === "all" && priorityFilter === "all" && dueDateFilter === "all" && sort === "pinned";
   els.clearProductionHistoryBtn.disabled = running || !productionHistory.length;
   /* Backup export is read-only, so it works while a production runs;
      importing merges into history, so it waits until the run stops. */
@@ -2968,6 +3100,12 @@ function renderProductionHistory(){
             </select>
           </label>
           ${entry.productionPriority ? `<span class="history-priority-badge history-priority-${entry.productionPriority}">${esc(productionPriorityLabel(entry.productionPriority))}</span>` : ""}
+        </span>
+        <span class="history-due-date-edit">
+          <label>Deadline
+            <input type="date" data-history-due-date-input="${esc(entry.id)}" value="${esc(entry.productionDueDate)}" aria-label="Due date / deadline for this production (Clear removes it)" title="When this production is due — saved only in this browser with the history entry, never in the setup export" ${running ? "disabled" : ""}>
+          </label>
+          ${entry.productionDueDate ? `<span class="history-due-date-badge history-due-date-${productionDueDateState(entry.productionDueDate)}">${esc(productionDueDateLabel(entry.productionDueDate))}</span><button data-history-due-date-clear="${esc(entry.id)}" title="Clear the deadline on this production" ${running ? "disabled" : ""}>Clear</button>` : ""}
         </span>
         <span class="history-tag-edit">
           <input type="text" data-history-tags-input="${esc(entry.id)}" value="${esc(productionTagsText(entry.tags))}" placeholder="Tags, comma separated (max ${PRODUCTION_TAG_MAX_COUNT}, ${PRODUCTION_TAG_MAX_LENGTH} chars each)" aria-label="Tags for this production, comma separated" autocomplete="off" ${running ? "disabled" : ""}>
@@ -3032,6 +3170,11 @@ function renderProductionHistory(){
   els.productionHistoryList.querySelectorAll("[data-history-priority-select]").forEach(select =>
     select.addEventListener("change", () =>
       setHistoryEntryPriority(select.dataset.historyPrioritySelect, select.value)));
+  els.productionHistoryList.querySelectorAll("[data-history-due-date-input]").forEach(input =>
+    input.addEventListener("change", () =>
+      setHistoryEntryDueDate(input.dataset.historyDueDateInput, input.value)));
+  els.productionHistoryList.querySelectorAll("[data-history-due-date-clear]").forEach(btn =>
+    btn.addEventListener("click", () => clearHistoryEntryDueDate(btn.dataset.historyDueDateClear)));
   els.productionHistoryList.querySelectorAll("[data-history-tags-save]").forEach(btn =>
     btn.addEventListener("click", () => saveHistoryEntryTags(btn.dataset.historyTagsSave)));
   els.productionHistoryList.querySelectorAll("[data-history-tags-input]").forEach(input =>
@@ -3048,7 +3191,7 @@ function renderProductionHistory(){
 }
 function guardHistoryEdit(){
   if (!running) return false;
-  chat("Boss", "Stop the production before pinning, renaming, noting, setting a status or priority, tagging, restoring, reusing, deleting or clearing production history.");
+  chat("Boss", "Stop the production before pinning, renaming, noting, setting a status, priority or deadline, tagging, restoring, reusing, deleting or clearing production history.");
   return true;
 }
 /* Record (or update) the production on screen. Called as each document
@@ -3069,6 +3212,7 @@ function recordProductionHistory(idea){
     privateNote: existing ? existing.privateNote : "",
     productionStatus: existing ? existing.productionStatus : "",
     productionPriority: existing ? existing.productionPriority : "",
+    productionDueDate: existing ? existing.productionDueDate : "",
     model: currentRunModel || (existing ? existing.model : ""),
     usageSummary: buildUsageSummary(usageDelta(usage, usageBaseline), agents, null)
       || (existing ? existing.usageSummary : null),
@@ -3219,6 +3363,40 @@ function setHistoryEntryPriority(id, priority){
   feed(cleaned
     ? `<b>Production priority set</b> — "${esc(historyEntryDisplayTitle(entry))}" (${esc(new Date(entry.createdAt).toLocaleString())}) is now ${esc(productionPriorityLabel(cleaned))} priority. Filter by priority above or search the priority name. Saved only in this browser with the history entry; it travels in the history backup and this production's Markdown pack, and is never in the setup export. Choose No priority to clear it.`
     : `<b>Production priority cleared</b> — ${esc(new Date(entry.createdAt).toLocaleString())} has no priority now. Documents on screen, project memory and your saved key are untouched.`);
+}
+/* Set/clear the due date / deadline on one past production from its
+   date input (Clear, or an empty date, removes it). Only a real
+   YYYY-MM-DD date is stored; anything else is rejected and the entry
+   is left unchanged. Saved only in the browser-local history store —
+   never in the setup export, never sent to a provider, never a key,
+   no network. Idea, title, note, status, priority, documents, pin,
+   tags, dates and order are untouched, and it is paused while a
+   production runs. */
+function setHistoryEntryDueDate(id, dueDate){
+  if (guardHistoryEdit()) { renderProductionHistory(); return; }
+  const entry = productionHistory.find(e => e.id === id);
+  if (!entry) { renderProductionHistory(); return; }
+  const cleaned = cleanProductionDueDate(dueDate);
+  if (typeof dueDate === "string" && dueDate.trim() && !cleaned){
+    renderProductionHistory();
+    feed(`<b>Deadline not saved</b> — that was not a real calendar date, so this production (${esc(new Date(entry.createdAt).toLocaleString())}) is unchanged. Pick a date, or Clear to remove the deadline.`);
+    return;
+  }
+  productionHistory = setHistoryProductionDueDate(productionHistory, id, cleaned);
+  saveProductionHistory();
+  renderProductionHistory();
+  feed(cleaned
+    ? `<b>Production deadline set</b> — "${esc(historyEntryDisplayTitle(entry))}" (${esc(new Date(entry.createdAt).toLocaleString())}) is ${esc(productionDueDateLabel(cleaned).toLowerCase())}. Filter by deadline above or search the date. Saved only in this browser with the history entry; it travels in the history backup and this production's Markdown pack, and is never in the setup export. Clear removes it.`
+    : `<b>Production deadline cleared</b> — ${esc(new Date(entry.createdAt).toLocaleString())} has no deadline now. Documents on screen, project memory and your saved key are untouched.`);
+}
+function clearHistoryEntryDueDate(id){
+  if (guardHistoryEdit()) return;
+  const entry = productionHistory.find(e => e.id === id);
+  if (!entry) { renderProductionHistory(); return; }
+  productionHistory = clearHistoryProductionDueDate(productionHistory, id);
+  saveProductionHistory();
+  renderProductionHistory();
+  feed(`<b>Production deadline cleared</b> — ${esc(new Date(entry.createdAt).toLocaleString())} has no deadline now. Documents on screen, project memory and your saved key are untouched.`);
 }
 /* Add/edit/remove tags on one past production: the edit box holds the
    whole comma-separated list (edit it to add or remove), each chip has
@@ -3482,8 +3660,9 @@ if (els.selectShownHistoryBulkBtn) els.selectShownHistoryBulkBtn.addEventListene
   const sort = cleanHistorySort(els.productionHistorySort ? els.productionHistorySort.value : "pinned");
   const statusFilter = els.productionHistoryStatusFilter ? els.productionHistoryStatusFilter.value : "all";
   const priorityFilter = els.productionHistoryPriorityFilter ? els.productionHistoryPriorityFilter.value : "all";
+  const dueDateFilter = els.productionHistoryDueDateFilter ? els.productionHistoryDueDateFilter.value : "all";
   historyBulkSelection = selectShownHistoryBulk(historyBulkSelection, productionHistory,
-    filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter));
+    filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter, dueDateFilter));
   renderProductionHistory();
 });
 if (els.clearHistoryBulkBtn) els.clearHistoryBulkBtn.addEventListener("click", () => {
@@ -3492,7 +3671,7 @@ if (els.clearHistoryBulkBtn) els.clearHistoryBulkBtn.addEventListener("click", (
 });
 if (els.exportHistoryBulkBtn) els.exportHistoryBulkBtn.addEventListener("click", exportSelectedHistory);
 if (els.deleteHistoryBulkBtn) els.deleteHistoryBulkBtn.addEventListener("click", deleteSelectedHistory);
-[els.productionHistorySearch, els.productionHistoryModeFilter, els.productionHistoryPinnedOnly, els.productionHistoryTagFilter, els.productionHistoryStatusFilter, els.productionHistoryPriorityFilter, els.productionHistorySort].forEach(el => {
+[els.productionHistorySearch, els.productionHistoryModeFilter, els.productionHistoryPinnedOnly, els.productionHistoryTagFilter, els.productionHistoryStatusFilter, els.productionHistoryPriorityFilter, els.productionHistoryDueDateFilter, els.productionHistorySort].forEach(el => {
   if (el) el.addEventListener("input", renderProductionHistory);
   if (el) el.addEventListener("change", renderProductionHistory);
 });
@@ -3503,6 +3682,7 @@ if (els.clearProductionHistoryFilterBtn) els.clearProductionHistoryFilterBtn.add
   if (els.productionHistoryTagFilter) els.productionHistoryTagFilter.value = "";
   if (els.productionHistoryStatusFilter) els.productionHistoryStatusFilter.value = "all";
   if (els.productionHistoryPriorityFilter) els.productionHistoryPriorityFilter.value = "all";
+  if (els.productionHistoryDueDateFilter) els.productionHistoryDueDateFilter.value = "all";
   if (els.productionHistorySort) els.productionHistorySort.value = "pinned";
   renderProductionHistory();
   if (els.productionHistorySearch) els.productionHistorySearch.focus();
@@ -3596,12 +3776,13 @@ els.downloadDocsBtn.addEventListener("click", () => {
     privateNote: saved ? saved.privateNote : "",
     productionStatus: saved ? saved.productionStatus : "",
     productionPriority: saved ? saved.productionPriority : "",
+    productionDueDate: saved ? saved.productionDueDate : "",
     usageSummary: buildUsageSummary(usage, agents, getUsagePrices()),
     usageNote: "Session meter total since the last reset, so it can include earlier productions in this session.",
     starLines: formatStarsMarkdown(starLedger)
   });
   downloadText(filename, md, "text/markdown");
-  feed(`<b>Production pack downloaded</b> — ${esc(filename)}: film idea, date, ${currentRunMode === "live" ? "provider/model, " : ""}Judge verdict, custom title, private note, status, priority and tags (when set), conversation, every document in order, usage estimate and any Judge reward stars, in one Markdown file. No API key is ever included.`);
+  feed(`<b>Production pack downloaded</b> — ${esc(filename)}: film idea, date, ${currentRunMode === "live" ? "provider/model, " : ""}Judge verdict, custom title, private note, status, priority, deadline and tags (when set), conversation, every document in order, usage estimate and any Judge reward stars, in one Markdown file. No API key is ever included.`);
 });
 els.exportSetupBtn.addEventListener("click", () => {
   /* Only shareable settings are passed in — the API key is never read here. */
