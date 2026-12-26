@@ -44,7 +44,7 @@ let agents = [
 
 const $ = (id) => document.getElementById(id);
 const els = {};
-["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistorySearch","productionHistoryModeFilter","productionHistoryPinnedOnly","productionHistoryTagFilter","productionHistorySort","clearProductionHistoryFilterBtn","productionHistoryFilterStatus","productionHistoryStats","productionHistoryCompare","productionHistoryBulkStatus","selectShownHistoryBulkBtn","clearHistoryBulkBtn","exportHistoryBulkBtn","deleteHistoryBulkBtn","productionHistoryList","clearProductionHistoryBtn","exportHistoryBackupBtn","importHistoryBackupInput","importHistoryBackupStatus","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
+["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistorySearch","productionHistoryModeFilter","productionHistoryPinnedOnly","productionHistoryTagFilter","productionHistoryStatusFilter","productionHistoryPriorityFilter","productionHistorySort","clearProductionHistoryFilterBtn","productionHistoryFilterStatus","productionHistoryStats","productionHistoryCompare","productionHistoryBulkStatus","selectShownHistoryBulkBtn","clearHistoryBulkBtn","exportHistoryBulkBtn","deleteHistoryBulkBtn","productionHistoryList","clearProductionHistoryBtn","exportHistoryBackupBtn","importHistoryBackupInput","importHistoryBackupStatus","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
   .forEach(id => els[id] = $(id));
 
 let running = false, abortController = null;
@@ -628,6 +628,88 @@ function markdownNoteText(value){
       .replace(/^(\s*)([-+>]|\d+[.)])(\s)/, "$1\\$2$3")).join("\n");
 }
 
+/* Production status: where one history production sits in the user's
+   own workflow (idea -> in progress -> ready to shoot -> shooting ->
+   editing -> done, or shelved). A fixed allowlist, cleaned the same
+   way everywhere it is read — history store, backup file, Markdown
+   pack, search, filter, stats, Compare — so a poisoned input can
+   never smuggle anything in as a "status": only plain strings are
+   accepted (objects are ignored, so {apiKey: ...} yields nothing),
+   the value is normalised (case, spaces/underscores/hyphens) and
+   must match a known status or a documented alias, and anything
+   else — unknown words, secret-looking text, a pasted key — cleans
+   to "" (no status set), which is also what choosing "No status"
+   stores. Statuses are browser-local history data: they travel in
+   the history backup and the production pack, never in the setup
+   export, and are never sent to a provider. */
+const PRODUCTION_STATUSES = ["idea", "in-progress", "ready", "shooting",
+  "editing", "done", "shelved"];
+const PRODUCTION_STATUS_LABELS = { idea: "Idea", "in-progress": "In progress",
+  ready: "Ready to shoot", shooting: "Shooting", editing: "Editing",
+  done: "Done", shelved: "Shelved" };
+const PRODUCTION_STATUS_ALIASES = { "ready-to-shoot": "ready",
+  "wip": "in-progress", "complete": "done", "completed": "done",
+  "finished": "done", "published": "done", "paused": "shelved",
+  "on-hold": "shelved" };
+function cleanProductionStatus(value){
+  if (typeof value !== "string") return "";
+  const key = value.trim().toLowerCase()
+    .replace(/[\s_]+/g, "-").replace(/-{2,}/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (PRODUCTION_STATUSES.includes(key)) return key;
+  return PRODUCTION_STATUS_ALIASES[key] || "";
+}
+function productionStatusLabel(value){
+  return PRODUCTION_STATUS_LABELS[cleanProductionStatus(value)] || "";
+}
+/* Status filter: "all" (default), "unset" (no status set), or one
+   known status. Junk/secret-looking values clean to "all". */
+function cleanHistoryStatusFilter(value){
+  if (value === "unset") return "unset";
+  return cleanProductionStatus(value) || "all";
+}
+
+/* Production priority: how much one history production matters right
+   now (low -> normal -> high -> urgent), separate from its workflow
+   status. Same fixed-allowlist cleaning everywhere it is read —
+   history store, backup file, Markdown pack, search, filter, stats,
+   Compare — so a poisoned input can never smuggle anything in as a
+   "priority": only plain strings are accepted (objects/numbers are
+   ignored, so {apiKey: ...} or 1 yields nothing), the value is
+   normalised (case, spaces/underscores/hyphens) and must match a
+   known priority or a documented plain alias, and anything else —
+   unknown words, secret-looking text, a pasted key — cleans to ""
+   (no priority set), which is also what choosing "No priority"
+   stores. Priorities are browser-local history data: they travel in
+   the history backup and the production pack, never in the setup
+   export, and are never sent to a provider. */
+const PRODUCTION_PRIORITIES = ["low", "normal", "high", "urgent"];
+const PRODUCTION_PRIORITY_LABELS = { low: "Low", normal: "Normal",
+  high: "High", urgent: "Urgent" };
+const PRODUCTION_PRIORITY_ALIASES = { "low-priority": "low",
+  "lowest": "low", "minor": "low", "normal-priority": "normal",
+  "medium": "normal", "standard": "normal", "default": "normal",
+  "high-priority": "high", "important": "high",
+  "urgent-priority": "urgent", "top-priority": "urgent",
+  "critical": "urgent", "asap": "urgent" };
+function cleanProductionPriority(value){
+  if (typeof value !== "string") return "";
+  const key = value.trim().toLowerCase()
+    .replace(/[\s_]+/g, "-").replace(/-{2,}/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (PRODUCTION_PRIORITIES.includes(key)) return key;
+  return PRODUCTION_PRIORITY_ALIASES[key] || "";
+}
+function productionPriorityLabel(value){
+  return PRODUCTION_PRIORITY_LABELS[cleanProductionPriority(value)] || "";
+}
+/* Priority filter: "all" (default), "unset" (no priority set), or one
+   known priority. Junk/secret-looking values clean to "all". */
+function cleanHistoryPriorityFilter(value){
+  if (value === "unset") return "unset";
+  return cleanProductionPriority(value) || "all";
+}
+
 /* Production pack: one Markdown file for the production on screen or a
    saved history production — film idea, date, mode, provider/model and
    usage summary when present, Judge verdict, conversation, every agent
@@ -732,6 +814,8 @@ function buildMarkdownPack(input){
   const tags = cleanProductionTags(src.tags);
   const customTitle = cleanProductionTitle(src.customTitle);
   const privateNote = cleanProductionNote(src.privateNote);
+  const productionStatus = cleanProductionStatus(src.productionStatus);
+  const productionPriority = cleanProductionPriority(src.productionPriority);
   const lines = ["# Studio Chat — Production Pack", "", "## Film idea", "",
     idea || "_No film idea recorded._", "", "## Production details", ""];
   if (customTitle) lines.push(`- **Title:** ${markdownTitleText(customTitle)}`);
@@ -742,6 +826,10 @@ function buildMarkdownPack(input){
   else if (mode === "demo") lines.push("- **Provider:** none (Demo mode)");
   if (model) lines.push(`- **Model:** \`${model.replace(/`/g, "")}\``);
   lines.push(`- **Judge verdict:** ${verdict ? `**${verdict}**` : "not recorded yet"}`);
+  if (productionStatus)
+    lines.push(`- **Status:** ${productionStatusLabel(productionStatus)}`);
+  if (productionPriority)
+    lines.push(`- **Priority:** ${productionPriorityLabel(productionPriority)}`);
   if (tags.length) lines.push(`- **Tags:** ${tags.join(", ")}`);
   lines.push(`- **Documents:** ${docs.length}` +
     (docs.length ? ` (${docs.map(d => cleanPackLine(d && d.agent, 80) || "Agent").join(" → ")})` : ""), "");
@@ -789,6 +877,8 @@ function productionPackInputFromHistory(entry, exportedAt){
     tags: cleanProductionTags(src.tags),
     customTitle: cleanProductionTitle(src.customTitle),
     privateNote: cleanProductionNote(src.privateNote),
+    productionStatus: cleanProductionStatus(src.productionStatus),
+    productionPriority: cleanProductionPriority(src.productionPriority),
     conversation: src.conversation, documents: src.documents
   };
 }
@@ -950,6 +1040,8 @@ function buildHistoryEntry(input){
     tags: cleanProductionTags(src.tags),
     customTitle: cleanProductionTitle(src.customTitle),
     privateNote: cleanProductionNote(src.privateNote),
+    productionStatus: cleanProductionStatus(src.productionStatus),
+    productionPriority: cleanProductionPriority(src.productionPriority),
     idea: fields.idea,
     conversation: fields.conversation.slice(-PRODUCTION_HISTORY_CAPS.messages),
     documents: fields.documents.slice(0, PRODUCTION_HISTORY_CAPS.documents)
@@ -1013,6 +1105,16 @@ function upsertHistoryEntry(entries, rawEntry, cap){
     /* The private note likewise survives re-recording unless the caller
        explicitly passes one — an explicit empty note clears it. */
     if (!("privateNote" in raw)) entry.privateNote = existing.privateNote;
+    /* The workflow status likewise survives re-recording unless the
+       caller explicitly passes one — an explicit empty/unknown status
+       clears it back to no status set. */
+    if (!("productionStatus" in raw))
+      entry.productionStatus = existing.productionStatus;
+    /* The priority likewise survives re-recording unless the caller
+       explicitly passes one — an explicit empty/unknown priority
+       clears it back to no priority set. */
+    if (!("productionPriority" in raw))
+      entry.productionPriority = existing.productionPriority;
     /* Model/usage survive re-recording (stars, restore) when the caller
        does not supply fresh ones, so stats never lose recorded data. */
     if (!entry.model) entry.model = existing.model;
@@ -1082,6 +1184,32 @@ function setHistoryPrivateNote(entries, id, note){
 function clearHistoryPrivateNote(entries, id){
   return setHistoryPrivateNote(entries, id, "");
 }
+/* Set/clear the workflow status on one past production (clear with
+   ""). Only the cleaned allowlisted status changes — idea, title,
+   note, dates, order, documents, pin and tags are untouched, and
+   nothing is exported or sent anywhere. Unknown id changes nothing. */
+function setHistoryProductionStatus(entries, id, status){
+  const wanted = cleanString(id, 80);
+  return applyHistoryCap(cleanHistoryList(entries)
+    .map(e => e.id === wanted
+      ? { ...e, productionStatus: cleanProductionStatus(status) } : e));
+}
+function clearHistoryProductionStatus(entries, id){
+  return setHistoryProductionStatus(entries, id, "");
+}
+/* Set/clear the priority on one past production (clear with "").
+   Only the cleaned allowlisted priority changes — idea, title, note,
+   status, dates, order, documents, pin and tags are untouched, and
+   nothing is exported or sent anywhere. Unknown id changes nothing. */
+function setHistoryProductionPriority(entries, id, priority){
+  const wanted = cleanString(id, 80);
+  return applyHistoryCap(cleanHistoryList(entries)
+    .map(e => e.id === wanted
+      ? { ...e, productionPriority: cleanProductionPriority(priority) } : e));
+}
+function clearHistoryProductionPriority(entries, id){
+  return setHistoryProductionPriority(entries, id, "");
+}
 /* The default heading: the film idea itself, collapsed and truncated
    for display, exactly as the list has always shown it. */
 function historyEntryDefaultTitle(rawEntry, max){
@@ -1111,7 +1239,9 @@ function summarizeHistoryEntry(rawEntry){
   const entry = cleanHistoryEntry(rawEntry);
   if (!entry) return { documentCount: 0, agents: [], titles: [], totalChars: 0,
     starsAwarded: 0, ratedDocuments: 0, verdict: null, mode: "demo", providerLabel: "",
-    pinned: false, tags: [], customTitle: "", privateNote: "", displayTitle: "(no idea text)" };
+    pinned: false, tags: [], customTitle: "", privateNote: "",
+    productionStatus: "", productionPriority: "",
+    displayTitle: "(no idea text)" };
   const agents = [], titles = [];
   let totalChars = 0, starsAwarded = 0, ratedDocuments = 0;
   entry.documents.forEach(d => {
@@ -1124,6 +1254,8 @@ function summarizeHistoryEntry(rawEntry){
     starsAwarded, ratedDocuments, verdict: entry.verdict,
     mode: entry.mode, providerLabel: entry.providerLabel, pinned: entry.pinned,
     tags: entry.tags, customTitle: entry.customTitle, privateNote: entry.privateNote,
+    productionStatus: entry.productionStatus,
+    productionPriority: entry.productionPriority,
     displayTitle: historyEntryDisplayTitle(entry) };
 }
 function historySummaryText(rawEntry){
@@ -1132,6 +1264,8 @@ function historySummaryText(rawEntry){
     ? "Live" + (s.providerLabel ? ` (${s.providerLabel})` : "") : "Demo";
   const parts = [modeText,
     `${s.documentCount} document(s)` + (s.agents.length ? ` (${s.agents.join(", ")})` : "")];
+  if (s.productionStatus) parts.push(`Status: ${productionStatusLabel(s.productionStatus)}`);
+  if (s.productionPriority) parts.push(`Priority: ${productionPriorityLabel(s.productionPriority)}`);
   if (s.verdict) parts.push(`Judge: ${s.verdict}`);
   if (s.ratedDocuments) parts.push(`${s.starsAwarded} star(s) awarded`);
   return parts.join(" · ");
@@ -1177,6 +1311,10 @@ function cleanHistoryBackupEntries(list){
       usageSummary: newer.usageSummary || existing.usageSummary || entry.usageSummary,
       customTitle: newer.customTitle || existing.customTitle || entry.customTitle,
       privateNote: newer.privateNote || existing.privateNote || entry.privateNote,
+      productionStatus: newer.productionStatus || existing.productionStatus
+        || entry.productionStatus,
+      productionPriority: newer.productionPriority || existing.productionPriority
+        || entry.productionPriority,
       tags: mergeProductionTags(existing.tags, entry.tags) });
   });
   return { entries: [...byId.values()], invalid, duplicates };
@@ -1247,7 +1385,11 @@ function mergeProductionHistoryBackup(existing, incoming){
        older/equal copy keeps the title already here. The private
        note follows the same rule: newer copy's note wins, a noteless
        copy adopts the other copy's note, and a note conflict on an
-       older/equal copy keeps the note already here. */
+       older/equal copy keeps the note already here. The workflow
+       status follows the same rule too: newer copy's status wins, an
+       unset copy adopts the other copy's status, and a status
+       conflict on an older/equal copy keeps the status already here.
+       The priority follows the same rule too. */
     const mergedTags = mergeProductionTags(current.tags, entry.tags);
     if (entry.updatedAt > current.updatedAt) {
       byId.set(entry.id, { ...entry,
@@ -1256,15 +1398,21 @@ function mergeProductionHistoryBackup(existing, incoming){
         usageSummary: entry.usageSummary || current.usageSummary,
         customTitle: entry.customTitle || current.customTitle,
         privateNote: entry.privateNote || current.privateNote,
+        productionStatus: entry.productionStatus || current.productionStatus,
+        productionPriority: entry.productionPriority || current.productionPriority,
         pinned: current.pinned || entry.pinned, tags: mergedTags });
       updated += 1;
     } else if ((entry.pinned && !current.pinned)
         || mergedTags.length !== current.tags.length
         || (!current.customTitle && entry.customTitle)
-        || (!current.privateNote && entry.privateNote)) {
+        || (!current.privateNote && entry.privateNote)
+        || (!current.productionStatus && entry.productionStatus)
+        || (!current.productionPriority && entry.productionPriority)) {
       byId.set(entry.id, { ...current,
         customTitle: current.customTitle || entry.customTitle,
         privateNote: current.privateNote || entry.privateNote,
+        productionStatus: current.productionStatus || entry.productionStatus,
+        productionPriority: current.productionPriority || entry.productionPriority,
         pinned: current.pinned || entry.pinned, tags: mergedTags });
       updated += 1;
     } else duplicates += 1;
@@ -1307,18 +1455,22 @@ function historyEntrySearchText(rawEntry){
   const entry = cleanHistoryEntry(rawEntry);
   if (!entry) return "";
   const parts = [entry.customTitle, entry.privateNote, entry.idea, entry.mode, entry.providerLabel,
+    entry.productionStatus, productionStatusLabel(entry.productionStatus),
+    entry.productionPriority, productionPriorityLabel(entry.productionPriority),
     entry.verdict || "",
     entry.createdAt, entry.createdAt.slice(0, 10),
     entry.pinned ? "pinned favourite favorite" : "",
     entry.customTitle ? "renamed custom title" : "",
     entry.privateNote ? "private note noted" : "",
+    entry.productionStatus ? "status workflow" : "",
+    entry.productionPriority ? "priority" : "",
     entry.tags.join(" ")];
   entry.documents.forEach(d => parts.push(d.agent, d.title, d.text));
   entry.conversation.forEach(m => parts.push(m.who, m.text));
   entry.customAgents.forEach(a => parts.push(a.name, a.role, a.label));
   return parts.join("\n").toLowerCase();
 }
-function matchesHistoryFilter(rawEntry, query, mode, pinnedOnly, tag){
+function matchesHistoryFilter(rawEntry, query, mode, pinnedOnly, tag, statusFilter, priorityFilter){
   const entry = cleanHistoryEntry(rawEntry);
   if (!entry) return false;
   const wanted = cleanHistoryFilterMode(mode);
@@ -1327,6 +1479,14 @@ function matchesHistoryFilter(rawEntry, query, mode, pinnedOnly, tag){
   const wantedTag = cleanProductionTagFilter(tag);
   if (wantedTag && !entry.tags.some(t => t.toLowerCase() === wantedTag.toLowerCase()))
     return false;
+  const wantedStatus = cleanHistoryStatusFilter(statusFilter);
+  if (wantedStatus === "unset" && entry.productionStatus) return false;
+  if (wantedStatus !== "all" && wantedStatus !== "unset"
+      && entry.productionStatus !== wantedStatus) return false;
+  const wantedPriority = cleanHistoryPriorityFilter(priorityFilter);
+  if (wantedPriority === "unset" && entry.productionPriority) return false;
+  if (wantedPriority !== "all" && wantedPriority !== "unset"
+      && entry.productionPriority !== wantedPriority) return false;
   const terms = historySearchTerms(query);
   if (!terms.length) return true;
   const haystack = historyEntrySearchText(entry);
@@ -1335,9 +1495,9 @@ function matchesHistoryFilter(rawEntry, query, mode, pinnedOnly, tag){
 /* Filtered view keeps the stored pinned-first, then newest order and the
    cap; search, mode and pinned-only combine (all must pass), and the
    underlying history list is returned untouched when nothing is filtered. */
-function filterProductionHistory(entries, query, mode, pinnedOnly, tag, sort){
+function filterProductionHistory(entries, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter){
   return sortProductionHistory(cleanHistoryList(entries)
-    .filter(entry => matchesHistoryFilter(entry, query, mode, pinnedOnly, tag)), sort);
+    .filter(entry => matchesHistoryFilter(entry, query, mode, pinnedOnly, tag, statusFilter, priorityFilter)), sort);
 }
 /* Sorting is a view over cleaned history only, exactly like search/filter:
    it reorders a copy for display and never mutates, stores or exports
@@ -1394,19 +1554,26 @@ function sortProductionHistory(entries, sort){
   return cleanHistoryList(entries)
     .sort((a, b) => compareHistoryEntriesBySort(a, b, sort));
 }
-function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sort){
+function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter){
   const terms = historySearchTerms(query);
   const wanted = cleanHistoryFilterMode(mode);
   const pinned = cleanHistoryPinnedOnly(pinnedOnly);
   const wantedTag = cleanProductionTagFilter(tag);
+  const wantedStatus = cleanHistoryStatusFilter(statusFilter);
+  const wantedPriority = cleanHistoryPriorityFilter(priorityFilter);
   if (!total) return "Nothing to search yet — past productions will appear here.";
   const sortLabel = historySortLabel(sort).toLowerCase();
-  if (!terms.length && wanted === "all" && !pinned && !wantedTag)
-    return `Showing all ${total} past production(s), sorted ${sortLabel}. Search words must all match (title, private note, idea, agents, documents, chat, verdict, tags or date); sorting is view-only and is never saved.`;
+  if (!terms.length && wanted === "all" && !pinned && !wantedTag && wantedStatus === "all" && wantedPriority === "all")
+    return `Showing all ${total} past production(s), sorted ${sortLabel}. Search words must all match (title, private note, status, priority, idea, agents, documents, chat, verdict, tags or date); sorting is view-only and is never saved.`;
   const what = [terms.length ? `matching "${terms.join(" ")}"` : "",
     wanted !== "all" ? (wanted === "live" ? "Live only" : "Demo only") : "",
     pinned ? "Pinned only" : "",
-    wantedTag ? `tagged "${wantedTag}"` : ""].filter(Boolean).join(", ");
+    wantedTag ? `tagged "${wantedTag}"` : "",
+    wantedStatus === "unset" ? "with no status set"
+      : wantedStatus !== "all" ? `status ${productionStatusLabel(wantedStatus)}` : "",
+    wantedPriority === "unset" ? "with no priority set"
+      : wantedPriority !== "all" ? `priority ${productionPriorityLabel(wantedPriority)}` : ""
+    ].filter(Boolean).join(", ");
   return shown
     ? `Showing ${shown} of ${total} past production(s) ${what}, sorted ${sortLabel}. Clear the search to see them all — filtering and sorting never delete or change history.`
     : `No past productions ${what} (0 of ${total} shown). Clear the search to see them all — nothing was deleted.`;
@@ -1501,6 +1668,7 @@ function computeProductionHistoryStats(entries){
   const stats = {
     total: list.length, demo: 0, live: 0,
     pinned: 0, unpinned: 0, tagged: 0, untagged: 0, distinctTags: 0, noted: 0,
+    statuses: [], statusUnset: 0, priorities: [], priorityUnset: 0,
     verdicts: { pass: 0, fail: 0, none: 0, judged: 0, passRate: null },
     providers: [], models: [], topTags: [],
     documents: 0,
@@ -1509,12 +1677,21 @@ function computeProductionHistoryStats(entries){
     dateRange: { earliest: "", latest: "" }
   };
   const providerCounts = new Map(), modelCounts = new Map(), tagCounts = new Map();
+  const statusCounts = new Map(), priorityCounts = new Map();
   let usageCostTotal = 0, usageCostComplete = true;
   list.forEach(entry => {
     if (entry.mode === "live") stats.live += 1; else stats.demo += 1;
     if (entry.pinned) stats.pinned += 1; else stats.unpinned += 1;
     if (entry.tags.length) stats.tagged += 1; else stats.untagged += 1;
     if (entry.privateNote) stats.noted += 1;
+    if (entry.productionStatus){
+      const label = productionStatusLabel(entry.productionStatus);
+      statusCounts.set(label, (statusCounts.get(label) || 0) + 1);
+    } else stats.statusUnset += 1;
+    if (entry.productionPriority){
+      const label = productionPriorityLabel(entry.productionPriority);
+      priorityCounts.set(label, (priorityCounts.get(label) || 0) + 1);
+    } else stats.priorityUnset += 1;
     entry.tags.forEach(tag => {
       const key = tag.toLowerCase();
       const seen = tagCounts.get(key);
@@ -1549,6 +1726,16 @@ function computeProductionHistoryStats(entries){
   stats.verdicts.judged = stats.verdicts.pass + stats.verdicts.fail;
   stats.verdicts.passRate = stats.verdicts.judged
     ? Math.round((stats.verdicts.pass / stats.verdicts.judged) * 100) : null;
+  /* Statuses in workflow order (not by count), only those in use. */
+  stats.statuses = PRODUCTION_STATUSES
+    .map(status => ({ label: productionStatusLabel(status),
+      count: statusCounts.get(productionStatusLabel(status)) || 0 }))
+    .filter(row => row.count > 0);
+  /* Priorities low -> urgent, only those in use. */
+  stats.priorities = PRODUCTION_PRIORITIES
+    .map(priority => ({ label: productionPriorityLabel(priority),
+      count: priorityCounts.get(productionPriorityLabel(priority)) || 0 }))
+    .filter(row => row.count > 0);
   stats.providers = historyStatsBreakdown(providerCounts);
   stats.models = historyStatsBreakdown(modelCounts);
   stats.distinctTags = tagCounts.size;
@@ -1571,6 +1758,10 @@ function formatProductionHistoryStatsLines(stats){
   const lines = [
     `Productions: ${s.total} (Demo ${s.demo} · Live ${s.live})`,
     `Pinned: ${s.pinned} · Tagged: ${s.tagged} (${s.distinctTags} distinct tag(s)) · With a private note: ${s.noted || 0}`,
+    `Statuses: ${(s.statuses && s.statuses.length) ? breakdown(s.statuses) : "none set yet"}`
+      + ` · no status set: ${s.statusUnset || 0}`,
+    `Priorities: ${(s.priorities && s.priorities.length) ? breakdown(s.priorities) : "none set yet"}`
+      + ` · no priority set: ${s.priorityUnset || 0}`,
     `Judge verdicts: PASS ${s.verdicts.pass} · FAIL ${s.verdicts.fail} · not recorded ${s.verdicts.none}`
       + (s.verdicts.passRate === null ? "" : ` (${s.verdicts.passRate}% pass of judged)`),
     `Providers: ${breakdown(s.providers)}`,
@@ -1651,6 +1842,8 @@ function summarizeCompareEntry(entry){
     id: entry.id,
     customTitle: redactCompareText(entry.customTitle, PRODUCTION_TITLE_MAX_LENGTH),
     privateNote: redactCompareText(cleanProductionNote(entry.privateNote), PRODUCTION_NOTE_MAX_LENGTH),
+    productionStatus: cleanProductionStatus(entry.productionStatus),
+    productionPriority: cleanProductionPriority(entry.productionPriority),
     displayTitle: entry.customTitle
       ? redactCompareText(entry.customTitle, PRODUCTION_TITLE_MAX_LENGTH)
       : redactCompareText(historyEntryDefaultTitle(entry, 300), 300),
@@ -1685,6 +1878,8 @@ function buildProductionComparison(rawA, rawB){
   return {
     a: left, b: right,
     sameMode: left.mode === right.mode,
+    sameStatus: left.productionStatus === right.productionStatus,
+    samePriority: left.productionPriority === right.productionPriority,
     sameVerdict: left.verdict === right.verdict,
     tags: compareSetOverlap(left.tags, right.tags),
     agents: compareSetOverlap(left.agents, right.agents),
@@ -1717,6 +1912,16 @@ function formatProductionComparisonLines(comparison){
     `Verdict: ${a.verdict || "not recorded"} vs ${b.verdict || "not recorded"}`
       + (comparison.sameVerdict ? " (same)" : " (different)"),
     `Mode: ${modeText(a)} vs ${modeText(b)}`,
+    ...((a.productionStatus || b.productionStatus)
+      ? [`Status: ${productionStatusLabel(a.productionStatus) || "(no status set)"} vs `
+        + `${productionStatusLabel(b.productionStatus) || "(no status set)"}`
+        + (comparison.sameStatus ? " (same)" : " (different)")]
+      : []),
+    ...((a.productionPriority || b.productionPriority)
+      ? [`Priority: ${productionPriorityLabel(a.productionPriority) || "(no priority set)"} vs `
+        + `${productionPriorityLabel(b.productionPriority) || "(no priority set)"}`
+        + (comparison.samePriority ? " (same)" : " (different)")]
+      : []),
     ...(a.customTitle || b.customTitle
       ? [`Custom titles: ${a.customTitle || "(none — film idea shown)"} vs `
         + `${b.customTitle || "(none — film idea shown)"}`
@@ -1816,7 +2021,9 @@ function buildBulkHistoryMarkdown(entries, selection, exportedAt){
         ? noteLine.slice(0, 119) + "…" : noteLine;
       return `${i + 1}. ${heading} `
         + `(${entry.createdAt.slice(0, 10)}, ${entry.mode === "live" ? "Live" : "Demo"}`
-        + `${entry.verdict ? `, Judge ${entry.verdict}` : ""})`
+        + `${entry.verdict ? `, Judge ${entry.verdict}` : ""}`
+        + `${entry.productionStatus ? `, Status: ${productionStatusLabel(entry.productionStatus)}` : ""}`
+        + `${entry.productionPriority ? `, Priority: ${productionPriorityLabel(entry.productionPriority)}` : ""})`
         + (noteExcerpt ? ` — Note: ${noteExcerpt}` : "");
     }),
     ""];
@@ -2608,14 +2815,24 @@ function renderProductionHistory(){
     els.productionHistoryTagFilter.value = tag;
     els.productionHistoryTagFilter.disabled = !options.length;
   }
-  const visible = filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag, sort);
+  /* Status filter is view-only like the rest; junk cleans to all. */
+  const statusFilter = cleanHistoryStatusFilter(
+    els.productionHistoryStatusFilter ? els.productionHistoryStatusFilter.value : "all");
+  if (els.productionHistoryStatusFilter)
+    els.productionHistoryStatusFilter.value = statusFilter;
+  /* Priority filter is view-only like the rest; junk cleans to all. */
+  const priorityFilter = cleanHistoryPriorityFilter(
+    els.productionHistoryPriorityFilter ? els.productionHistoryPriorityFilter.value : "all");
+  if (els.productionHistoryPriorityFilter)
+    els.productionHistoryPriorityFilter.value = priorityFilter;
+  const visible = filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter);
   const pinnedCount = productionHistory.filter(e => e.pinned).length;
   els.productionHistoryStatus.textContent = productionHistory.length
-    ? `${productionHistory.length} past production(s) saved in this browser only (${pinnedCount} pinned; pinned first, then newest, max ${PRODUCTION_HISTORY_CAP} kept — the cap drops the oldest unpinned first, so pinned favourites stay; if all ${PRODUCTION_HISTORY_CAP} are pinned, unpin or delete one to make room for new productions). Pin keeps a favourite at the top; rename one with a custom title (blank restores its film idea as the heading), add a private note to it, or tag it to group and filter it; Restore puts one back on screen; Reuse as new draft loads one's idea (and recorded provider/model) into the composer as a fresh draft, original unchanged; your API key is never stored here and history (pins, titles, private notes and tags included) is never in the setup export.`
-    : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Pin a favourite to keep it at the top and safe from the cap, rename productions with custom titles, add private notes, and tag them to group them. Your API key is never stored here and history is never in the setup export.`;
+    ? `${productionHistory.length} past production(s) saved in this browser only (${pinnedCount} pinned; pinned first, then newest, max ${PRODUCTION_HISTORY_CAP} kept — the cap drops the oldest unpinned first, so pinned favourites stay; if all ${PRODUCTION_HISTORY_CAP} are pinned, unpin or delete one to make room for new productions). Pin keeps a favourite at the top; rename one with a custom title (blank restores its film idea as the heading), add a private note to it, set its workflow status (Idea to Done, or Shelved), set its priority (Low to Urgent), or tag it to group and filter it; Restore puts one back on screen; Reuse as new draft loads one's idea (and recorded provider/model) into the composer as a fresh draft, original unchanged; your API key is never stored here and history (pins, titles, private notes, statuses, priorities and tags included) is never in the setup export.`
+    : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Pin a favourite to keep it at the top and safe from the cap, rename productions with custom titles, add private notes, set workflow statuses and priorities, and tag them to group them. Your API key is never stored here and history is never in the setup export.`;
   if (els.productionHistoryFilterStatus)
     els.productionHistoryFilterStatus.textContent =
-      historyFilterStatusText(productionHistory.length, visible.length, query, mode, pinnedOnly, tag, sort);
+      historyFilterStatusText(productionHistory.length, visible.length, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter);
   if (els.productionHistoryStats){
     /* Stats follow the filter: the main block describes the productions
        currently shown, and when a filter hides some, the all-history
@@ -2634,7 +2851,7 @@ function renderProductionHistory(){
             ? `<p class="history-stats-scope">All history (${allStats.total} production(s)): `
               + `${esc(formatProductionHistoryStatsLines(allStats).join(" · "))}</p>` : "")
         + `<p class="hint">Computed locally from the history saved in this browser — never your API key, never in the setup export, zero network requests.</p>`
-      : `<h4>History summary</h4><p class="hint">No past productions yet — totals (Demo/Live, pinned, tags, verdicts, providers, models, estimated tokens, date range) will appear here.</p>`;
+      : `<h4>History summary</h4><p class="hint">No past productions yet — totals (Demo/Live, pinned, tags, statuses, priorities, verdicts, providers, models, estimated tokens, date range) will appear here.</p>`;
   }
   /* Comparison is a read-only view: prune picks whose production was
      deleted/cleared, never store the selection, and allow it while a
@@ -2662,6 +2879,8 @@ function renderProductionHistory(){
         + `<p><strong>${esc(s.displayTitle || "(no idea text)")}</strong></p>`
         + (s.customTitle ? `<p>Idea: ${esc(s.idea || "(no idea text)")}</p>` : "")
         + (s.privateNote ? `<p>Private note: ${esc(s.privateNote)}</p>` : "")
+        + (s.productionStatus ? `<p>Status: ${esc(productionStatusLabel(s.productionStatus))}</p>` : "")
+        + (s.productionPriority ? `<p>Priority: ${esc(productionPriorityLabel(s.productionPriority))}</p>` : "")
         + `<p>${esc(new Date(s.createdAt).toLocaleString())} · ${s.mode === "live" ? "Live" : "Demo"}`
         + `${s.providerLabel ? ` (${esc(s.providerLabel)})` : ""}${s.model ? ` · ${esc(s.model)}` : ""}</p>`
         + `<p>Judge: ${esc(s.verdict || "not recorded")} · ${s.documentCount} document(s)`
@@ -2691,7 +2910,7 @@ function renderProductionHistory(){
   }
   if (els.clearProductionHistoryFilterBtn)
     els.clearProductionHistoryFilterBtn.disabled =
-      !historySearchTerms(query).length && cleanHistoryFilterMode(mode) === "all" && !pinnedOnly && !tag && sort === "pinned";
+      !historySearchTerms(query).length && cleanHistoryFilterMode(mode) === "all" && !pinnedOnly && !tag && statusFilter === "all" && priorityFilter === "all" && sort === "pinned";
   els.clearProductionHistoryBtn.disabled = running || !productionHistory.length;
   /* Backup export is read-only, so it works while a production runs;
      importing merges into history, so it waits until the run stops. */
@@ -2729,6 +2948,26 @@ function renderProductionHistory(){
           <textarea rows="3" data-history-note-input="${esc(entry.id)}" placeholder="Private note (optional, max ${PRODUCTION_NOTE_MAX_LENGTH} chars; Ctrl+Enter to save; blank clears it)" aria-label="Private note for this production (blank clears it)" autocomplete="off" ${running ? "disabled" : ""}>${esc(entry.privateNote)}</textarea>
           <button data-history-note-save="${esc(entry.id)}" title="Save this private note (blank clears it; secret-looking text is dropped/redacted — never paste a key in a note)" ${running ? "disabled" : ""}>Save note</button>
           ${entry.privateNote ? `<button data-history-note-clear="${esc(entry.id)}" title="Clear the private note on this production" ${running ? "disabled" : ""}>Clear note</button>` : ""}
+        </span>
+        <span class="history-status-edit">
+          <label>Status
+            <select data-history-status-select="${esc(entry.id)}" aria-label="Workflow status for this production (No status clears it)" title="Where this production sits in your workflow — saved only in this browser with the history entry, never in the setup export" ${running ? "disabled" : ""}>
+              <option value=""${entry.productionStatus ? "" : " selected"}>No status</option>
+              ${PRODUCTION_STATUSES.map(status =>
+                `<option value="${status}"${entry.productionStatus === status ? " selected" : ""}>${esc(productionStatusLabel(status))}</option>`).join("")}
+            </select>
+          </label>
+          ${entry.productionStatus ? `<span class="history-status-badge">${esc(productionStatusLabel(entry.productionStatus))}</span>` : ""}
+        </span>
+        <span class="history-priority-edit">
+          <label>Priority
+            <select data-history-priority-select="${esc(entry.id)}" aria-label="Priority for this production (No priority clears it)" title="How much this production matters right now — saved only in this browser with the history entry, never in the setup export" ${running ? "disabled" : ""}>
+              <option value=""${entry.productionPriority ? "" : " selected"}>No priority</option>
+              ${PRODUCTION_PRIORITIES.map(priority =>
+                `<option value="${priority}"${entry.productionPriority === priority ? " selected" : ""}>${esc(productionPriorityLabel(priority))}</option>`).join("")}
+            </select>
+          </label>
+          ${entry.productionPriority ? `<span class="history-priority-badge history-priority-${entry.productionPriority}">${esc(productionPriorityLabel(entry.productionPriority))}</span>` : ""}
         </span>
         <span class="history-tag-edit">
           <input type="text" data-history-tags-input="${esc(entry.id)}" value="${esc(productionTagsText(entry.tags))}" placeholder="Tags, comma separated (max ${PRODUCTION_TAG_MAX_COUNT}, ${PRODUCTION_TAG_MAX_LENGTH} chars each)" aria-label="Tags for this production, comma separated" autocomplete="off" ${running ? "disabled" : ""}>
@@ -2787,6 +3026,12 @@ function renderProductionHistory(){
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && (event.ctrlKey || event.metaKey)){ event.preventDefault(); saveHistoryEntryNote(input.dataset.historyNoteInput); }
     }));
+  els.productionHistoryList.querySelectorAll("[data-history-status-select]").forEach(select =>
+    select.addEventListener("change", () =>
+      setHistoryEntryStatus(select.dataset.historyStatusSelect, select.value)));
+  els.productionHistoryList.querySelectorAll("[data-history-priority-select]").forEach(select =>
+    select.addEventListener("change", () =>
+      setHistoryEntryPriority(select.dataset.historyPrioritySelect, select.value)));
   els.productionHistoryList.querySelectorAll("[data-history-tags-save]").forEach(btn =>
     btn.addEventListener("click", () => saveHistoryEntryTags(btn.dataset.historyTagsSave)));
   els.productionHistoryList.querySelectorAll("[data-history-tags-input]").forEach(input =>
@@ -2803,7 +3048,7 @@ function renderProductionHistory(){
 }
 function guardHistoryEdit(){
   if (!running) return false;
-  chat("Boss", "Stop the production before pinning, renaming, noting, tagging, restoring, reusing, deleting or clearing production history.");
+  chat("Boss", "Stop the production before pinning, renaming, noting, setting a status or priority, tagging, restoring, reusing, deleting or clearing production history.");
   return true;
 }
 /* Record (or update) the production on screen. Called as each document
@@ -2822,6 +3067,8 @@ function recordProductionHistory(idea){
     tags: existing ? existing.tags : [],
     customTitle: existing ? existing.customTitle : "",
     privateNote: existing ? existing.privateNote : "",
+    productionStatus: existing ? existing.productionStatus : "",
+    productionPriority: existing ? existing.productionPriority : "",
     model: currentRunModel || (existing ? existing.model : ""),
     usageSummary: buildUsageSummary(usageDelta(usage, usageBaseline), agents, null)
       || (existing ? existing.usageSummary : null),
@@ -2936,6 +3183,42 @@ function clearHistoryEntryNote(id){
   saveProductionHistory();
   renderProductionHistory();
   feed(`<b>Private note cleared</b> — ${esc(new Date(entry.createdAt).toLocaleString())} no longer has a note. Documents on screen, project memory and your saved key are untouched.`);
+}
+/* Set/clear the workflow status on one past production from its
+   Status dropdown (No status clears it). Only the allowlisted status
+   changes, saved only in the browser-local history store — never in
+   the setup export, never sent to a provider, never a key, no
+   network. Idea, title, note, documents, pin, tags, dates and order
+   are untouched, and it is paused while a production runs. */
+function setHistoryEntryStatus(id, status){
+  if (guardHistoryEdit()) { renderProductionHistory(); return; }
+  const entry = productionHistory.find(e => e.id === id);
+  if (!entry) { renderProductionHistory(); return; }
+  const cleaned = cleanProductionStatus(status);
+  productionHistory = setHistoryProductionStatus(productionHistory, id, cleaned);
+  saveProductionHistory();
+  renderProductionHistory();
+  feed(cleaned
+    ? `<b>Production status set</b> — "${esc(historyEntryDisplayTitle(entry))}" (${esc(new Date(entry.createdAt).toLocaleString())}) is now ${esc(productionStatusLabel(cleaned))}. Filter by status above or search the status name. Saved only in this browser with the history entry; it travels in the history backup and this production's Markdown pack, and is never in the setup export. Choose No status to clear it.`
+    : `<b>Production status cleared</b> — ${esc(new Date(entry.createdAt).toLocaleString())} has no workflow status now. Documents on screen, project memory and your saved key are untouched.`);
+}
+/* Set/clear the priority on one past production from its Priority
+   dropdown (No priority clears it). Only the allowlisted priority
+   changes, saved only in the browser-local history store — never in
+   the setup export, never sent to a provider, never a key, no
+   network. Idea, title, note, status, documents, pin, tags, dates
+   and order are untouched, and it is paused while a production runs. */
+function setHistoryEntryPriority(id, priority){
+  if (guardHistoryEdit()) { renderProductionHistory(); return; }
+  const entry = productionHistory.find(e => e.id === id);
+  if (!entry) { renderProductionHistory(); return; }
+  const cleaned = cleanProductionPriority(priority);
+  productionHistory = setHistoryProductionPriority(productionHistory, id, cleaned);
+  saveProductionHistory();
+  renderProductionHistory();
+  feed(cleaned
+    ? `<b>Production priority set</b> — "${esc(historyEntryDisplayTitle(entry))}" (${esc(new Date(entry.createdAt).toLocaleString())}) is now ${esc(productionPriorityLabel(cleaned))} priority. Filter by priority above or search the priority name. Saved only in this browser with the history entry; it travels in the history backup and this production's Markdown pack, and is never in the setup export. Choose No priority to clear it.`
+    : `<b>Production priority cleared</b> — ${esc(new Date(entry.createdAt).toLocaleString())} has no priority now. Documents on screen, project memory and your saved key are untouched.`);
 }
 /* Add/edit/remove tags on one past production: the edit box holds the
    whole comma-separated list (edit it to add or remove), each chip has
@@ -3197,8 +3480,10 @@ if (els.selectShownHistoryBulkBtn) els.selectShownHistoryBulkBtn.addEventListene
   const pinnedOnly = els.productionHistoryPinnedOnly ? els.productionHistoryPinnedOnly.checked : false;
   const tag = els.productionHistoryTagFilter ? els.productionHistoryTagFilter.value : "";
   const sort = cleanHistorySort(els.productionHistorySort ? els.productionHistorySort.value : "pinned");
+  const statusFilter = els.productionHistoryStatusFilter ? els.productionHistoryStatusFilter.value : "all";
+  const priorityFilter = els.productionHistoryPriorityFilter ? els.productionHistoryPriorityFilter.value : "all";
   historyBulkSelection = selectShownHistoryBulk(historyBulkSelection, productionHistory,
-    filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag, sort));
+    filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter));
   renderProductionHistory();
 });
 if (els.clearHistoryBulkBtn) els.clearHistoryBulkBtn.addEventListener("click", () => {
@@ -3207,7 +3492,7 @@ if (els.clearHistoryBulkBtn) els.clearHistoryBulkBtn.addEventListener("click", (
 });
 if (els.exportHistoryBulkBtn) els.exportHistoryBulkBtn.addEventListener("click", exportSelectedHistory);
 if (els.deleteHistoryBulkBtn) els.deleteHistoryBulkBtn.addEventListener("click", deleteSelectedHistory);
-[els.productionHistorySearch, els.productionHistoryModeFilter, els.productionHistoryPinnedOnly, els.productionHistoryTagFilter, els.productionHistorySort].forEach(el => {
+[els.productionHistorySearch, els.productionHistoryModeFilter, els.productionHistoryPinnedOnly, els.productionHistoryTagFilter, els.productionHistoryStatusFilter, els.productionHistoryPriorityFilter, els.productionHistorySort].forEach(el => {
   if (el) el.addEventListener("input", renderProductionHistory);
   if (el) el.addEventListener("change", renderProductionHistory);
 });
@@ -3216,6 +3501,8 @@ if (els.clearProductionHistoryFilterBtn) els.clearProductionHistoryFilterBtn.add
   if (els.productionHistoryModeFilter) els.productionHistoryModeFilter.value = "all";
   if (els.productionHistoryPinnedOnly) els.productionHistoryPinnedOnly.checked = false;
   if (els.productionHistoryTagFilter) els.productionHistoryTagFilter.value = "";
+  if (els.productionHistoryStatusFilter) els.productionHistoryStatusFilter.value = "all";
+  if (els.productionHistoryPriorityFilter) els.productionHistoryPriorityFilter.value = "all";
   if (els.productionHistorySort) els.productionHistorySort.value = "pinned";
   renderProductionHistory();
   if (els.productionHistorySearch) els.productionHistorySearch.focus();
@@ -3307,12 +3594,14 @@ els.downloadDocsBtn.addEventListener("click", () => {
     tags: saved ? saved.tags : [],
     customTitle: saved ? saved.customTitle : "",
     privateNote: saved ? saved.privateNote : "",
+    productionStatus: saved ? saved.productionStatus : "",
+    productionPriority: saved ? saved.productionPriority : "",
     usageSummary: buildUsageSummary(usage, agents, getUsagePrices()),
     usageNote: "Session meter total since the last reset, so it can include earlier productions in this session.",
     starLines: formatStarsMarkdown(starLedger)
   });
   downloadText(filename, md, "text/markdown");
-  feed(`<b>Production pack downloaded</b> — ${esc(filename)}: film idea, date, ${currentRunMode === "live" ? "provider/model, " : ""}Judge verdict, custom title, private note and tags (when set), conversation, every document in order, usage estimate and any Judge reward stars, in one Markdown file. No API key is ever included.`);
+  feed(`<b>Production pack downloaded</b> — ${esc(filename)}: film idea, date, ${currentRunMode === "live" ? "provider/model, " : ""}Judge verdict, custom title, private note, status, priority and tags (when set), conversation, every document in order, usage estimate and any Judge reward stars, in one Markdown file. No API key is ever included.`);
 });
 els.exportSetupBtn.addEventListener("click", () => {
   /* Only shareable settings are passed in — the API key is never read here. */
@@ -3378,7 +3667,7 @@ if (els.exportHistoryBackupBtn) els.exportHistoryBackupBtn.addEventListener("cli
   if (findSecretFields(backup).length) { chat("Boss", "Backup blocked: a secret-looking field slipped in. Nothing was downloaded."); return; }
   const filename = productionHistoryBackupFilename(backup.exportedAt);
   downloadText(filename, JSON.stringify(backup, null, 2) + "\n", "application/json");
-  feed(`<b>Production history backup downloaded</b> — ${esc(filename)} (${backup.entryCount} past production(s), pins, custom titles, private notes and tags included). <b>No API key included.</b> Import it in Production history on another browser to bring these productions there; history itself is unchanged.`);
+  feed(`<b>Production history backup downloaded</b> — ${esc(filename)} (${backup.entryCount} past production(s), pins, custom titles, private notes, statuses, priorities and tags included). <b>No API key included.</b> Import it in Production history on another browser to bring these productions there; history itself is unchanged.`);
 });
 if (els.importHistoryBackupInput) els.importHistoryBackupInput.addEventListener("change", async () => {
   const file = els.importHistoryBackupInput.files && els.importHistoryBackupInput.files[0];

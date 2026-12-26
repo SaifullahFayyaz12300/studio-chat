@@ -127,7 +127,7 @@ input[type="color"]{height:42px;padding:4px;cursor:pointer}
 .history-mode.live{background:#123a26;color:var(--good);border:1px solid var(--good)}
 .history-btns{display:flex;gap:6px;flex-wrap:wrap}
 .history-btns button{padding:4px 10px;font-size:12px}
-.history-filter{display:grid;grid-template-columns:1fr 1fr 1fr auto auto;gap:10px;align-items:end;margin-top:6px}
+.history-filter{display:grid;grid-template-columns:1fr 1fr 1fr 1fr auto auto;gap:10px;align-items:end;margin-top:6px}
 .history-filter label{font-size:13px}
 .history-empty{margin:0}
 .history-row.pinned{border-color:var(--accent);border-left:4px solid var(--accent)}
@@ -176,3 +176,14 @@ input[type="color"]{height:42px;padding:4px;cursor:pointer}
 .history-bulk-check input{width:16px;height:16px}
 .history-group-heading{margin:14px 0 2px;font-size:13px;letter-spacing:.02em;color:var(--muted);text-transform:uppercase}
 .history-group-heading:first-child{margin-top:2px}
+.history-status-edit{display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap}
+.history-status-edit label{display:flex;gap:6px;align-items:center;font-size:12px}
+.history-status-edit select{font-size:12px;padding:4px 6px}
+.history-status-badge{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.04em;background:#12303f;color:var(--accent2);border:1px solid var(--accent2)}
+.history-priority-edit{display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap}
+.history-priority-edit label{display:flex;gap:6px;align-items:center;font-size:12px}
+.history-priority-edit select{font-size:12px;padding:4px 6px}
+.history-priority-badge{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.04em;background:#2a2f1a;color:#cfe08a;border:1px solid #cfe08a}
+.history-priority-badge.history-priority-high{background:#3a2a12;color:#f0c06a;border-color:#f0c06a}
+.history-priority-badge.history-priority-urgent{background:#3f1616;color:#ff9a8a;border-color:#ff9a8a}
+.history-priority-badge.history-priority-low{background:#23262b;color:var(--muted);border-color:var(--muted)}

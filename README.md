@@ -85,32 +85,35 @@ document window line by line where the provider supports streaming.
   included in the downloaded Markdown pack, and deliberately never
   included in the shareable setup export.
 - **Production pack downloads never contain your key.** The pack builder
-  picks only known display fields (custom title, private note, idea,
-  date, mode, provider label, model name, verdict, tags, conversation,
+  picks only known display fields (custom title, private note, status, priority,
+  idea, date, mode, provider label, model name, verdict, tags, conversation,
   documents, usage estimate, stars) — titles, notes and tags are
   cleaned on the way in,
-  secret-looking ones dropped/redacted;
+  secret-looking ones dropped/redacted and only fixed allowlisted
+  statuses and priorities kept;
   key/secret/token fields and the custom endpoint are ignored by
   construction, so they cannot reach the downloaded Markdown file.
 - **Production history never contains your key.** Past productions
   (idea, date, Demo/Live mode with provider name and, for Live runs,
   the model name and that production's estimated token usage,
   conversation, documents, custom agents, the pinned/favourite flag,
-  any custom title you set, any private note you write and any tags
-  you add) are stored
+  any custom title you set, any private note you write, any workflow
+  status you set, any priority you set and any tags you add) are stored
   only in this browser under their own storage key, capped at 12 with
   pinned entries kept ahead of unpinned ones; secret-looking fields
   are stripped by construction before anything is stored or restored.
-  History — pins, custom titles, private notes and tags included — is
+  History — pins, custom titles, private notes, statuses, priorities and tags
+  included — is
   deliberately never included in the shareable setup export, and importing a setup never touches it.
 - **Production history backup never contains your key.** The separate
   history backup JSON (export/import in the Production history panel,
   for moving past productions between browsers) holds only cleaned
-  history entries — custom title, private note, idea, date,
+  history entries — custom title, private note, status, priority, idea, date,
   mode/provider name, conversation, documents, custom agents, verdict,
   stars, pins and tags (cleaned: trimmed, capped, secret-looking
   titles/notes/tags dropped or redacted whole, before any cap could
-  leak a key prefix);
+  leak a key prefix, and statuses and priorities kept only when they
+  match the fixed allowlists);
   entries are built
   by picking known fields only, so key/secret/token fields anywhere in
   the input are stripped by construction, and secret-looking fields in
@@ -122,8 +125,8 @@ document window line by line where the provider supports streaming.
   past productions reads only cleaned history entries (known fields
   only; secret-looking provider/model/tag values dropped whole,
   secret-looking tokens in title/note/idea display text redacted) and builds its
-  summary field by field, so key/secret/token fields anywhere in the
-  input cannot surface. The compare selection is never stored or
+  summary field by field (status and priority only from the fixed allowlists), so
+  key/secret/token fields anywhere in the input cannot surface. The compare selection is never stored or
   exported.
 
 ## Features in Phase 2
@@ -264,6 +267,51 @@ document window line by line where the provider supports streaming.
   and order are untouched, re-running or re-rating never wipes a
   note, it is paused while a production runs, and it is local-only,
   so Demo mode still makes zero network requests.
+  **Status** tracks where a production sits in your workflow: pick
+  **Idea**, **In progress**, **Ready to shoot**, **Shooting**,
+  **Editing**, **Done** or **Shelved** in the Status dropdown on its
+  entry (**No status** clears it). The status shows as a badge on the
+  entry, is found by search (search the status name), limits the list
+  via the **Status** filter (one status, or **No status set** —
+  combining with search, mode, Pinned only and tag), is totalled in
+  the History summary, and shows in Compare and Markdown exports
+  (bulk index and each pack's Status line). Only those fixed statuses
+  are ever stored: the value is cleaned everywhere it is read against
+  an allowlist (a few plain aliases like "ready to shoot", "wip" and
+  "finished" are accepted; unknown words, non-string values and
+  secret-looking text — never paste a key as a status — clean to no
+  status set). Statuses are stored only in this browser with the
+  history entry, travel in the history backup (a merge never strips
+  a status: a newer copy's status wins, an unset copy adopts the
+  other copy's) and in that production's pack download — never in
+  the setup export, and never sent to a provider. Changing a status
+  changes nothing else — idea, title, note, documents, pin, tags,
+  dates and order are untouched, re-running or re-rating never wipes
+  a status, it is paused while a production runs, and it is
+  local-only, so Demo mode still makes zero network requests.
+  **Priority** marks how much a production matters right now: pick
+  **Low**, **Normal**, **High** or **Urgent** in the Priority
+  dropdown on its entry (**No priority** clears it). The priority
+  shows as a badge on the entry, is found by search (search the
+  priority name), limits the list via the **Priority** filter (one
+  priority, or **No priority set** — combining with search, mode,
+  Pinned only, tag and status), is totalled in the History summary,
+  and shows in Compare and Markdown exports (bulk index and each
+  pack's Priority line). Only those fixed priorities are ever
+  stored: the value is cleaned everywhere it is read against an
+  allowlist (a few plain aliases like "medium", "important" and
+  "critical" are accepted; unknown words, non-string values and
+  secret-looking text — never paste a key as a priority — clean to
+  no priority set). Priorities are stored only in this browser with
+  the history entry, travel in the history backup (a merge never
+  strips a priority: a newer copy's priority wins, an unset copy
+  adopts the other copy's) and in that production's pack download —
+  never in the setup export, and never sent to a provider. Changing
+  a priority changes nothing else — idea, title, note, status,
+  documents, pin, tags, dates and order are untouched, re-running
+  or re-rating never wipes a priority, it is paused while a
+  production runs, and it is local-only, so Demo mode still makes
+  zero network requests.
   **Tags** group productions your way: each entry has a tag box —
   type short labels comma-separated and **Save tags** to add or edit
   them, × on a tag chip removes one tag, and clicking a chip filters
@@ -278,14 +326,16 @@ document window line by line where the provider supports streaming.
   **Search / filter history** finds a past production fast: type words
   (every word must match — searched across the custom title, film
   idea, private
-  note, agents, document titles and text, conversation, custom
+  note, status, priority, agents, document titles and text, conversation, custom
   agents, Judge verdict
   PASS/FAIL, provider name, tags and date) and/or limit the list to
-  Demo only or Live only, **Pinned only** and/or one **Tag** from the
-  dropdown of tags in use (search, mode, pinned-only and tag combine —
-  all must pass), with a live "showing X of Y" count and a
-  **Clear search** button that also clears the pinned-only tick and
-  the tag filter.
+  Demo only or Live only, **Pinned only**, one **Tag** from the
+  dropdown of tags in use, one **Status** (or **No status set**)
+  and/or one **Priority** (or **No priority set**) (search, mode,
+  pinned-only, tag, status and priority combine — all must pass),
+  with a live "showing X of Y" count and a **Clear search** button
+  that also clears the pinned-only tick, the tag filter, the status
+  filter and the priority filter.
   Filtering is view-only — it never deletes or changes stored
   history, project memory, settings or your key, the search text itself
   is never saved anywhere, and it works in Demo mode with zero network
@@ -294,7 +344,7 @@ document window line by line where the provider supports streaming.
   order, the default), **Newest first**, **Oldest first**, **Judge
   verdict** (PASS, then FAIL, then not recorded), **Most documents** or
   **Longest idea**. Sorting combines with search, Demo/Live,
-  Pinned-only and tag (filters pick the set, sort orders it).
+  Pinned-only, tag, status and priority (filters pick the set, sort orders it).
   Newest/Oldest are pure date order — a pinned favourite keeps its
   PINNED badge but not the top slot, so use Pinned first or Pinned only
   to keep favourites on top — while verdict/documents/idea sorts keep
@@ -305,7 +355,9 @@ document window line by line where the provider supports streaming.
   entries are cleaned before sorting so secret-looking fields cannot
   surface, and **Clear search** also resets the sort to Pinned first.
   **History summary** totals the productions currently shown — total,
-  Demo vs Live, pinned, tagged (with distinct-tag count), with a private note, Judge
+  Demo vs Live, pinned, tagged (with distinct-tag count), with a private note, workflow
+  statuses (in workflow order, plus how many have no status set),
+  priorities (low to urgent, plus how many have no priority set), Judge
   PASS/FAIL/not-recorded with pass rate, provider and model
   breakdowns, top tags, document count, estimated tokens total (only
   from productions that recorded usage; older ones count as not
@@ -321,9 +373,9 @@ document window line by line where the provider supports streaming.
   **Compare productions** puts any two past productions side by
   side: press **Compare** on two entries (picking a third replaces
   the oldest pick, **Clear comparison** resets) to see each custom
-  title (or film idea), private note and idea,
+  title (or film idea), private note, status, priority and idea,
   date, mode/provider/model, Judge verdict and tags, plus the
-  differences — verdict same/different, document and character
+  differences — verdict, status and priority same/different, document and character
   counts, stars awarded, estimated usage (a delta only when both
   productions recorded usage, never invented), shared vs unique
   tags, agents, document titles and custom agents, idea wording
@@ -331,7 +383,8 @@ document window line by line where the provider supports streaming.
   made. Comparing is read-only and works while a production runs;
   the selection is view-only (never stored or exported), it is
   computed locally from cleaned history only with secret-looking
-  provider/model/tag values dropped and secret-looking tokens in
+  provider/model/tag values dropped, status and priority kept only
+  from the fixed allowlists and secret-looking tokens in
   title/note/idea display text redacted — **never your API key** — and the setup
   export still excludes history entirely.
   **Bulk actions** tick several past productions at once (checkbox
@@ -362,8 +415,8 @@ document window line by line where the provider supports streaming.
 - **Production pack download** — **⬇ Download production pack (.md)**
   under the document window saves the production on screen as one
   Markdown file: film idea, date, mode, provider and model (captured at
-  run start; Demo packs say no provider), Judge verdict and any tags
-  set on that production up top,
+  run start; Demo packs say no provider), Judge verdict, any workflow
+  status, priority and any tags set on that production up top,
   conversation, every agent document numbered in production order
   (with any stars awarded), a usage-summary estimate (per agent and
   total, session meter since the last reset, clearly labelled an
@@ -386,8 +439,8 @@ document window line by line where the provider supports streaming.
   quick clipboard copy.
 - **Production history backup export/import** — **Export history
   backup (.json, no key)** in the Production history panel saves every
-  past production (pins, custom titles, private notes and tags
-  included) as one validated JSON file
+  past production (pins, custom titles, private notes, statuses,
+  priorities and tags included) as one validated JSON file
   (`studio-chat-history-backup-YYYY-MM-DD.json`), and **Import history
   backup** brings it into another browser. This is a separate,
   deliberate file: history is still never in the shareable setup
@@ -398,7 +451,9 @@ document window line by line where the provider supports streaming.
   nothing, a newer copy of a production updates the older one while
   keeping any pin, a custom title is never stripped (a newer copy's
   title wins; an untitled copy adopts the other copy's title), a
-  private note is never stripped either (same rule), tags
+  private note is never stripped either (same rule), a workflow
+  status is never stripped either (same rule), a priority is never
+  stripped either (same rule), tags
   from either copy are kept (union, cleaned and capped), and only the
   max-12 cap trims (oldest unpinned
   first, pinned kept). The import reports honest counts (new /
@@ -542,6 +597,33 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   a note), browser-local only, never sent to a provider, never the
   API key, setup export still excludes history and notes, paused
   while running, demo included with zero network.
+- **Done:** workflow status per past production — Status dropdown on
+  each history entry (Idea / In progress / Ready to shoot / Shooting /
+  Editing / Done / Shelved, No status clears it), badge on the entry,
+  Status filter (one status or No status set, combining with search +
+  Demo/Live + Pinned only + tag), status in search, History summary,
+  Compare and Markdown exports (bulk index, pack Status line),
+  cleaned everywhere it is read against a fixed allowlist (plain
+  aliases accepted; unknown, non-string and secret-looking values
+  clean to no status), preserved on re-record/re-rate, included in
+  the history backup export/import (merge never strips a status),
+  browser-local only, never sent to a provider, never the API key,
+  setup export still excludes history and statuses, paused while
+  running, demo included with zero network.
+- **Done:** priority per past production — Priority dropdown on
+  each history entry (Low / Normal / High / Urgent, No priority
+  clears it), badge on the entry, Priority filter (one priority or
+  No priority set, combining with search + Demo/Live + Pinned only +
+  tag + status, Clear search resets it), priority in search,
+  History summary, Compare and Markdown exports (bulk index, pack
+  Priority line), cleaned everywhere it is read against a fixed
+  allowlist (plain aliases accepted; unknown, non-string and
+  secret-looking values clean to no priority), preserved on
+  re-record/re-rate, included in the history backup export/import
+  (merge never strips a priority), browser-local only, never sent
+  to a provider, never the API key, setup export still excludes
+  history and priorities, paused while running, demo included with
+  zero network.
 - **Next:** voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.
