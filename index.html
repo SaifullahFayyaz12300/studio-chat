@@ -158,6 +158,16 @@
           </select>
         </div>
         <div>
+          <label for="productionHistoryProgressFilter">Progress</label>
+          <select id="productionHistoryProgressFilter">
+            <option value="all" selected>All progress</option>
+            <option value="not-started">Not started (0%)</option>
+            <option value="in-progress">In progress (1-99%)</option>
+            <option value="complete">Complete (100%)</option>
+            <option value="unset">No progress set</option>
+          </select>
+        </div>
+        <div>
           <label for="productionHistorySort">Sort</label>
           <select id="productionHistorySort">
             <option value="pinned" selected>Pinned first</option>

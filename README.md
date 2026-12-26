@@ -339,6 +339,32 @@ document window line by line where the provider supports streaming.
   or re-rating never wipes a deadline, it is paused while a
   production runs, and it is local-only, so Demo mode still makes
   zero network requests.
+  **Progress** shows how far a production has got: type a whole
+  percent from 0 to 100 in the Progress % input on its entry
+  (**Clear**, or an empty input, removes it; 0 means not started and
+  is kept as a real value, different from no progress set). The
+  entry shows a badge — **Progress: 0% (not started)**, the percent,
+  or **Progress: 100% (complete)** — it is found by search (search
+  the percent, or "progress"), limits the list via the **Progress**
+  filter (**Not started**, **In progress**, **Complete**, or **No
+  progress set** — combining with search, mode, Pinned only, tag,
+  status, priority and deadline, and **Clear search** resets it),
+  is totalled in the History summary (with the average percent),
+  and shows in Compare and Markdown exports (bulk index and each
+  pack's Progress line). Only a whole percent from 0 to 100 is ever
+  stored: the value is cleaned everywhere it is read, so decimals,
+  negatives, over-100 values, non-number values and secret-looking
+  text — never paste a key as progress — clean to no progress set.
+  Progress is stored only in this browser with the history entry,
+  travels in the history backup (a merge never strips progress: a
+  newer copy's progress wins, an unset copy adopts the other
+  copy's, and 0 counts as set) and in that production's pack
+  download — never in the setup export, and never sent to a
+  provider. Changing progress changes nothing else — idea, title,
+  note, status, priority, deadline, documents, pin, tags, dates and
+  order are untouched, re-running or re-rating never wipes
+  progress, it is paused while a production runs, and it is
+  local-only, so Demo mode still makes zero network requests.
   **Tags** group productions your way: each entry has a tag box —
   type short labels comma-separated and **Save tags** to add or edit
   them, × on a tag chip removes one tag, and clicking a chip filters
@@ -669,6 +695,20 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   in the history backup export/import (merge never strips a
   deadline), browser-local only, never sent to a provider, never
   the API key, setup export still excludes history and deadlines,
+  paused while running, demo included with zero network.
+- **Done:** progress percent per past production — Progress %
+  number input on each history entry (0-100, Clear removes it, 0
+  kept as not started), badge, Progress filter (Not started / In
+  progress / Complete / No progress set, combining with search +
+  Demo/Live + Pinned only + tag + status + priority + deadline,
+  Clear search resets it), progress in search, History summary
+  counts with average, Compare and Markdown exports (bulk index,
+  pack Progress line), cleaned everywhere it is read (only whole
+  percents 0-100 accepted; invalid, non-number and secret-looking
+  values clean to no progress set), preserved on re-record/re-rate,
+  included in the history backup export/import (merge never strips
+  progress), browser-local only, never sent to a provider, never
+  the API key, setup export still excludes history and progress,
   paused while running, demo included with zero network.
 - **Next:** voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,

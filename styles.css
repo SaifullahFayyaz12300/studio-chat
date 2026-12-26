@@ -194,3 +194,10 @@ input[type="color"]{height:42px;padding:4px;cursor:pointer}
 .history-due-date-badge{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.04em;background:#12303f;color:var(--accent2);border:1px solid var(--accent2)}
 .history-due-date-badge.history-due-date-today{background:#3a2a12;color:#f0c06a;border-color:#f0c06a}
 .history-due-date-badge.history-due-date-overdue{background:#3f1616;color:#ff9a8a;border-color:#ff9a8a}
+.history-progress-edit{display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap}
+.history-progress-edit label{display:flex;gap:6px;align-items:center;font-size:12px}
+.history-progress-edit input{font-size:12px;padding:4px 6px;width:72px}
+.history-progress-edit button{padding:4px 10px;font-size:12px}
+.history-progress-badge{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.04em;background:#12303f;color:var(--accent2);border:1px solid var(--accent2)}
+.history-progress-badge.history-progress-not-started{background:#23262b;color:var(--muted);border-color:var(--muted)}
+.history-progress-badge.history-progress-complete{background:#2a2f1a;color:#cfe08a;border-color:#cfe08a}
