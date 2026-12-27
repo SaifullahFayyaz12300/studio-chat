@@ -417,10 +417,35 @@ document window line by line where the provider supports streaming.
   and a zero amount counts as set) and in that production's pack
   download — never in the setup export, and never sent to a
   provider. Changing a budget changes nothing else — idea, title,
-  note, status, priority, deadline, progress, assignee, documents,
-  pin, tags, dates and order are untouched, re-running or re-rating
-  never wipes a budget, it is paused while a production runs, and
+  note, status, priority, deadline, progress, assignee, location,
+  documents, pin, tags, dates and order are untouched, re-running
+  or re-rating never wipes a budget, it is paused while a production runs, and
   it is local-only, so Demo mode still makes zero network requests.
+  **Location** says where a production is set or shot: type a
+  place name (for example "Lake Lucerne, Switzerland") in the
+  Location box on its entry and **Save location** (or Enter);
+  **Clear**, or saving a blank box, removes it. The entry shows a
+  **Location: place** badge, it is found by search (search the place
+  name, or "location"), limits the list via the **Location** filter
+  (every location in use, or **No location set** — combining with
+  search, mode, Pinned only, tag, status, priority, deadline,
+  progress, assignee and budget, and **Clear search** resets it), is
+  totalled in the History summary (each location, plus how many have
+  no location set), and shows in Compare and Markdown exports (bulk
+  index and each pack's Location line). Locations are cleaned
+  everywhere they are read: whitespace is collapsed, the place name
+  is capped at 80 characters, and non-string values and
+  secret-looking text — never paste a key as a location — clean to
+  no location set. Locations are stored only in this browser with
+  the history entry, travel in the history backup (a merge never
+  strips a location: a newer copy's location wins, an unset copy
+  adopts the other copy's) and in that production's pack download —
+  never in the setup export, and never sent to a provider. Changing
+  a location changes nothing else — idea, title, note, status,
+  priority, deadline, progress, assignee, budget, documents, pin,
+  tags, dates and order are untouched, re-running or re-rating never
+  wipes a location, it is paused while a production runs, and it is
+  local-only, so Demo mode still makes zero network requests.
   **Tags** group productions your way: each entry has a tag box —
   type short labels comma-separated and **Save tags** to add or edit
   them, × on a tag chip removes one tag, and clicking a chip filters
@@ -435,7 +460,7 @@ document window line by line where the provider supports streaming.
   **Search / filter history** finds a past production fast: type words
   (every word must match — searched across the custom title, film
   idea, private
-  note, status, priority, deadline, progress, assignee, budget, agents, document titles and text, conversation, custom
+  note, status, priority, deadline, progress, assignee, budget, location, agents, document titles and text, conversation, custom
   agents, Judge verdict
   PASS/FAIL, provider name, tags and date) and/or limit the list to
   Demo only or Live only, **Pinned only**, one **Tag** from the
@@ -446,12 +471,15 @@ document window line by line where the provider supports streaming.
   **Complete** or **No progress set**), one **Assignee**
   (every assignee in use, or **No assignee set**) and/or one
   **Budget** (**Budget set**, **No budget set**, or one currency
-  in use) (search, mode, pinned-only, tag, status, priority,
-  deadline, progress, assignee and budget combine — all must pass),
+  in use) and/or one **Location** (every location in use, or **No
+  location set**) (search, mode, pinned-only, tag, status, priority,
+  deadline, progress, assignee, budget and location combine — all
+  must pass),
   with a live "showing X of Y" count and a **Clear search** button
   that also clears the pinned-only tick, the tag filter, the status
   filter, the priority filter, the deadline filter, the progress
-  filter, the assignee filter and the budget filter.
+  filter, the assignee filter, the budget filter and the location
+  filter.
   Filtering is view-only — it never deletes or changes stored
   history, project memory, settings or your key, the search text itself
   is never saved anywhere, and it works in Demo mode with zero network
@@ -460,7 +488,8 @@ document window line by line where the provider supports streaming.
   order, the default), **Newest first**, **Oldest first**, **Judge
   verdict** (PASS, then FAIL, then not recorded), **Most documents** or
   **Longest idea**. Sorting combines with search, Demo/Live,
-  Pinned-only, tag, status, priority, deadline, progress, assignee and budget (filters pick the set, sort orders it).
+  Pinned-only, tag, status, priority, deadline, progress, assignee,
+  budget and location (filters pick the set, sort orders it).
   Newest/Oldest are pure date order — a pinned favourite keeps its
   PINNED badge but not the top slot, so use Pinned first or Pinned only
   to keep favourites on top — while verdict/documents/idea sorts keep
@@ -478,7 +507,8 @@ document window line by line where the provider supports streaming.
   progress (not started, in progress, complete, no progress set,
   plus the average percent), assignees (each assignee in use, plus
   how many have no assignee set), budgets (totals per currency,
-  plus how many have no budget set), Judge
+  plus how many have no budget set), locations (each location in
+  use, plus how many have no location set), Judge
   PASS/FAIL/not-recorded with pass rate, provider and model
   breakdowns, top tags, document count, estimated tokens total (only
   from productions that recorded usage; older ones count as not
@@ -495,10 +525,11 @@ document window line by line where the provider supports streaming.
   side: press **Compare** on two entries (picking a third replaces
   the oldest pick, **Clear comparison** resets) to see each custom
   title (or film idea), private note, status, priority, deadline,
-  progress, assignee, budget and idea,
+  progress, assignee, budget, location and idea,
   date, mode/provider/model, Judge verdict and tags, plus the
   differences — verdict, status, priority, deadline, progress,
-  assignee and budget same/different, document and character
+  assignee, budget and location same/different, document and
+  character
   counts, stars awarded, estimated usage (a delta only when both
   productions recorded usage, never invented), shared vs unique
   tags, agents, document titles and custom agents, idea wording
@@ -564,7 +595,8 @@ document window line by line where the provider supports streaming.
 - **Production history backup export/import** — **Export history
   backup (.json, no key)** in the Production history panel saves every
   past production (pins, custom titles, private notes, statuses,
-  priorities, deadlines, progress, assignees, budgets and tags included) as one validated JSON file
+  priorities, deadlines, progress, assignees, budgets, locations
+  and tags included) as one validated JSON file
   (`studio-chat-history-backup-YYYY-MM-DD.json`), and **Import history
   backup** brings it into another browser. This is a separate,
   deliberate file: history is still never in the shareable setup
@@ -580,7 +612,8 @@ document window line by line where the provider supports streaming.
   stripped either (same rule), a deadline is never stripped either
   (same rule), progress is never stripped either (same rule), an
   assignee is never stripped either (same rule), a budget is never
-  stripped either (same rule), tags
+  stripped either (same rule), a location is never stripped either
+  (same rule), tags
   from either copy are kept (union, cleaned and capped), and only the
   max-12 cap trims (oldest unpinned
   first, pinned kept). The import reports honest counts (new /
@@ -809,6 +842,20 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   browser-local only, never sent to a provider, never the API key,
   setup export still excludes history and budgets, paused while
   running, demo included with zero network.
+- **Done:** location per past production — Location text input on
+  each history entry (place name, Save location / Enter, Clear
+  removes it), badge on the entry, Location filter (every location
+  in use or No location set, combining with search + Demo/Live +
+  Pinned only + tag + status + priority + deadline + progress +
+  assignee + budget, Clear search resets it), location in search,
+  History summary counts, Compare and Markdown exports (bulk index,
+  pack Location line), cleaned everywhere it is read (whitespace
+  collapsed, max 80 characters; non-string and secret-looking values
+  clean to no location set), preserved on re-record/re-rate,
+  included in the history backup export/import (merge never strips
+  a location), browser-local only, never sent to a provider, never
+  the API key, setup export still excludes history and locations,
+  paused while running, demo included with zero network.
 - **Next:** voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.
