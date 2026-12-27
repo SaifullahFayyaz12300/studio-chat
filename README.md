@@ -12,15 +12,7 @@ https://saifullahfayyaz12300.github.io/studio-chat/
 A chat website where you bring your own API key and a crew of named AI
 agents makes your film plan together — live, in front of you.
 
-**Phase 2 (this version): the full crew.** Boss (Producer), Vision
-(Director), Lens (Camera / DP), Cut (Editor), Memory (Continuity) and
-Judge (QC). Give the studio a film idea and the crew works in order:
-Boss writes the production plan and greenlights it, Vision locks the
-shot list, Lens writes the camera + lighting spec for every locked
-shot, Cut plans the edit (pacing, captions, sound, exports), Memory
-locks continuity (identity, light, motion), and Judge stamps PASS or
-FAIL with specific defects. Every agent produces a document the next
-one gates — documents, not theatre.
+Boss, Vision, Lens, Cut, Memory and Judge plan your film in order, each checking the last.
 
 No API key? **Demo mode** runs the full crew with simulated responses,
 zero network requests, so you can see the live animation and flow
