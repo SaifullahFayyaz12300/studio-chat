@@ -218,3 +218,8 @@ input[type="color"]{height:42px;padding:4px;cursor:pointer}
 .history-location-edit input{font-size:12px;padding:4px 6px;min-width:220px}
 .history-location-edit button{padding:4px 10px;font-size:12px}
 .history-location-badge{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.04em;background:#12302a;color:#7ae8c9;border:1px solid #7ae8c9}
+.history-client-edit{display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap}
+.history-client-edit label{display:flex;gap:6px;align-items:center;font-size:12px}
+.history-client-edit input{font-size:12px;padding:4px 6px;min-width:220px}
+.history-client-edit button{padding:4px 10px;font-size:12px}
+.history-client-badge{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.04em;background:#2f2410;color:#f0c97a;border:1px solid #f0c97a}

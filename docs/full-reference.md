@@ -438,6 +438,31 @@ document window line by line where the provider supports streaming.
   tags, dates and order are untouched, re-running or re-rating never
   wipes a location, it is paused while a production runs, and it is
   local-only, so Demo mode still makes zero network requests.
+  **Client** says who a production is for: type a client name
+  (for example "City Bakery") in the Client box on its entry and
+  **Save client** (or Enter); **Clear**, or saving a blank box,
+  removes it. The entry shows a **Client: name** badge, it is found
+  by search (search the client name, or "client"), limits the list
+  via the **Client** filter (every client in use, or **No client
+  set** — combining with search, mode, Pinned only, tag, status,
+  priority, deadline, progress, assignee, budget and location, and
+  **Clear search** resets it), is totalled in the History summary
+  (each client, plus how many have no client set), and shows in
+  Compare and Markdown exports (bulk index and each pack's Client
+  line). Clients are cleaned everywhere they are read: whitespace
+  is collapsed, the name is capped at 80 characters, and non-string
+  values and secret-looking text — never paste a key as a client —
+  clean to no client set. Clients are stored only in this browser
+  with the history entry, travel in the history backup (a merge
+  never strips a client: a newer copy's client wins, an unset copy
+  adopts the other copy's) and in that production's pack download —
+  never in the setup export, and never sent to a provider. Changing
+  a client changes nothing else — idea, title, note, status,
+  priority, deadline, progress, assignee, budget, location,
+  documents, pin, tags, dates and order are untouched, re-running
+  or re-rating never wipes a client, it is paused while a
+  production runs, and it is local-only, so Demo mode still makes
+  zero network requests.
   **Tags** group productions your way: each entry has a tag box —
   type short labels comma-separated and **Save tags** to add or edit
   them, × on a tag chip removes one tag, and clicking a chip filters
@@ -452,7 +477,7 @@ document window line by line where the provider supports streaming.
   **Search / filter history** finds a past production fast: type words
   (every word must match — searched across the custom title, film
   idea, private
-  note, status, priority, deadline, progress, assignee, budget, location, agents, document titles and text, conversation, custom
+  note, status, priority, deadline, progress, assignee, budget, location, client, agents, document titles and text, conversation, custom
   agents, Judge verdict
   PASS/FAIL, provider name, tags and date) and/or limit the list to
   Demo only or Live only, **Pinned only**, one **Tag** from the
@@ -465,7 +490,7 @@ document window line by line where the provider supports streaming.
   **Budget** (**Budget set**, **No budget set**, or one currency
   in use) and/or one **Location** (every location in use, or **No
   location set**) (search, mode, pinned-only, tag, status, priority,
-  deadline, progress, assignee, budget and location combine — all
+  deadline, progress, assignee, budget, location and client combine — all
   must pass),
   with a live "showing X of Y" count and a **Clear search** button
   that also clears the pinned-only tick, the tag filter, the status

@@ -44,7 +44,7 @@ let agents = [
 
 const $ = (id) => document.getElementById(id);
 const els = {};
-["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistorySearch","productionHistoryModeFilter","productionHistoryPinnedOnly","productionHistoryTagFilter","productionHistoryStatusFilter","productionHistoryPriorityFilter","productionHistoryDueDateFilter","productionHistoryProgressFilter","productionHistoryAssigneeFilter","productionHistoryBudgetFilter","productionHistoryLocationFilter","productionHistorySort","clearProductionHistoryFilterBtn","productionHistoryFilterStatus","productionHistoryStats","productionHistoryCompare","productionHistoryBulkStatus","selectShownHistoryBulkBtn","clearHistoryBulkBtn","exportHistoryBulkBtn","deleteHistoryBulkBtn","productionHistoryList","clearProductionHistoryBtn","exportHistoryBackupBtn","importHistoryBackupInput","importHistoryBackupStatus","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
+["chatLog","ideaInput","runBtn","stopBtn","providerSelect","apiKeyInput","modelInput","endpointInput","endpointLabel","providerHint","clearKeyBtn","modeBadge","crew","costLines","costTotal","tokenTotal","inputPriceInput","outputPriceInput","usagePriceNote","resetUsageBtn","activityFeed","docWindow","copyDocsBtn","downloadDocsBtn","customAgentsPanel","newAgentName","newAgentRole","newAgentPrompt","newAgentLabel","newAgentColor","newAgentThinking","newAgentEnabled","addAgentBtn","cancelEditAgentBtn","loadSampleAgentBtn","customAgentStatus","customAgentList","exportSetupBtn","importSetupInput","importSetupStatus","projectMemoryStatus","clearProjectMemoryBtn","productionHistoryStatus","productionHistorySearch","productionHistoryModeFilter","productionHistoryPinnedOnly","productionHistoryTagFilter","productionHistoryStatusFilter","productionHistoryPriorityFilter","productionHistoryDueDateFilter","productionHistoryProgressFilter","productionHistoryAssigneeFilter","productionHistoryBudgetFilter","productionHistoryLocationFilter","productionHistoryClientFilter","productionHistorySort","clearProductionHistoryFilterBtn","productionHistoryFilterStatus","productionHistoryStats","productionHistoryCompare","productionHistoryBulkStatus","selectShownHistoryBulkBtn","clearHistoryBulkBtn","exportHistoryBulkBtn","deleteHistoryBulkBtn","productionHistoryList","clearProductionHistoryBtn","exportHistoryBackupBtn","importHistoryBackupInput","importHistoryBackupStatus","starLines","starTotal","clearStarsBtn","storyboard","storyboardSummary"]
   .forEach(id => els[id] = $(id));
 
 let running = false, abortController = null;
@@ -1033,6 +1033,61 @@ function markdownLocationText(value){
   return cleanProductionLocation(value).replace(/([\\`*_{}\[\]()<>#|])/g, "\\$1");
 }
 
+/* Production client: who one history production is for (a client or
+   customer name, e.g. "City Bakery"), separate from its status,
+   priority, deadline, progress, assignee, budget and location.
+   Cleaned the same way everywhere it is read — history store, backup
+   file, Markdown pack, search, filter, stats, Compare — so a poisoned
+   input can never smuggle a key in as a "client": only plain strings
+   are accepted, whitespace and control characters are collapsed, the
+   result is capped in length, and secret-looking values are dropped
+   WHOLE before the cap could truncate a pasted key into a leaking
+   prefix (the same secret-looking check the location uses) — they
+   clean to "" (no client set), which is also what clearing the input
+   stores. Clients are browser-local history data: they travel in the
+   history backup and the production pack, never in the setup export,
+   and are never sent to a provider. */
+const PRODUCTION_CLIENT_MAX_LENGTH = 80;
+function cleanProductionClient(value){
+  if (typeof value !== "string") return "";
+  const client = value.replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ").trim();
+  if (!client || SECRET_FIELD.test(client)) return "";
+  if (SECRET_ASSIGNEE.test(client) || /\bbearer\s+\S+/i.test(client)
+      || /-----BEGIN/.test(client)
+      || /\bhttps?:\/\/[^\s/@]+(?::[^\s/@]*)?@/i.test(client)
+      || /\b(sk-ant|sk|ghp|gho|github_pat|xai|AIza|AKIA)[-_A-Za-z0-9]{6,}\b/.test(client)
+      || /\b[A-Za-z0-9_\-+/=.]{32,}\b/.test(client)
+      || /^[0-9a-fA-F]{32,}$/.test(client))
+    return "";
+  return Array.from(client).slice(0, PRODUCTION_CLIENT_MAX_LENGTH)
+    .join("").trim();
+}
+function productionClientLabel(value){
+  const client = cleanProductionClient(value);
+  return client ? `Client: ${client}` : "";
+}
+/* Client filter: "all" (default), "unset" (no client set), or
+   "client:<name>" for one client present in history (the prefix
+   keeps a client literally called "all" or "unset" filterable; a
+   plain name is also accepted). Matching is case-insensitive.
+   Junk/secret-looking values clean to "all". */
+function cleanHistoryClientFilter(value){
+  if (typeof value !== "string") return "all";
+  const raw = value.trim();
+  if (!raw || raw.toLowerCase() === "all") return "all";
+  if (/^(unset|no-client|none)$/i.test(raw)) return "unset";
+  const name = cleanProductionClient(
+    raw.toLowerCase().startsWith("client:") ? raw.slice(7) : raw);
+  return name ? `client:${name}` : "all";
+}
+/* A client in Markdown: cleaned first, then Markdown punctuation
+   escaped so a client name can never become a heading, link or
+   image embed in the downloaded file. */
+function markdownClientText(value){
+  return cleanProductionClient(value).replace(/([\\`*_{}\[\]()<>#|])/g, "\\$1");
+}
+
 /* Production pack: one Markdown file for the production on screen or a
    saved history production — film idea, date, mode, provider/model and
    usage summary when present, Judge verdict, conversation, every agent
@@ -1144,6 +1199,7 @@ function buildMarkdownPack(input){
   const productionAssignee = cleanProductionAssignee(src.productionAssignee);
   const productionBudget = cleanProductionBudget(src.productionBudget);
   const productionLocation = cleanProductionLocation(src.productionLocation);
+  const productionClient = cleanProductionClient(src.productionClient);
   const lines = ["# Studio Chat — Production Pack", "", "## Film idea", "",
     idea || "_No film idea recorded._", "", "## Production details", ""];
   if (customTitle) lines.push(`- **Title:** ${markdownTitleText(customTitle)}`);
@@ -1168,6 +1224,8 @@ function buildMarkdownPack(input){
     lines.push(`- **Budget:** ${productionBudget.currency} ${formatProductionBudgetAmount(productionBudget.amount)}`);
   if (productionLocation)
     lines.push(`- **Location:** ${markdownLocationText(productionLocation)}`);
+  if (productionClient)
+    lines.push(`- **Client:** ${markdownClientText(productionClient)}`);
   if (tags.length) lines.push(`- **Tags:** ${tags.join(", ")}`);
   lines.push(`- **Documents:** ${docs.length}` +
     (docs.length ? ` (${docs.map(d => cleanPackLine(d && d.agent, 80) || "Agent").join(" → ")})` : ""), "");
@@ -1222,6 +1280,7 @@ function productionPackInputFromHistory(entry, exportedAt){
     productionAssignee: cleanProductionAssignee(src.productionAssignee),
     productionBudget: cleanProductionBudget(src.productionBudget),
     productionLocation: cleanProductionLocation(src.productionLocation),
+    productionClient: cleanProductionClient(src.productionClient),
     conversation: src.conversation, documents: src.documents
   };
 }
@@ -1390,6 +1449,7 @@ function buildHistoryEntry(input){
     productionAssignee: cleanProductionAssignee(src.productionAssignee),
     productionBudget: cleanProductionBudget(src.productionBudget),
     productionLocation: cleanProductionLocation(src.productionLocation),
+    productionClient: cleanProductionClient(src.productionClient),
     idea: fields.idea,
     conversation: fields.conversation.slice(-PRODUCTION_HISTORY_CAPS.messages),
     documents: fields.documents.slice(0, PRODUCTION_HISTORY_CAPS.documents)
@@ -1488,6 +1548,11 @@ function upsertHistoryEntry(entries, rawEntry, cap){
        location clears it back to no location set. */
     if (!("productionLocation" in raw))
       entry.productionLocation = existing.productionLocation;
+    /* The client likewise survives re-recording unless the caller
+       explicitly passes one — an explicit empty/secret-looking
+       client clears it back to no client set. */
+    if (!("productionClient" in raw))
+      entry.productionClient = existing.productionClient;
     /* Model/usage survive re-recording (stars, restore) when the caller
        does not supply fresh ones, so stats never lose recorded data. */
     if (!entry.model) entry.model = existing.model;
@@ -1653,6 +1718,20 @@ function setHistoryProductionLocation(entries, id, location){
 function clearHistoryProductionLocation(entries, id){
   return setHistoryProductionLocation(entries, id, "");
 }
+/* Set/clear who one past production is for (clear with "").
+   Only the cleaned client changes — idea, title, note, status,
+   priority, deadline, progress, assignee, budget, location, dates,
+   order, documents, pin and tags are untouched, and nothing is
+   exported or sent anywhere. Unknown id changes nothing. */
+function setHistoryProductionClient(entries, id, client){
+  const wanted = cleanString(id, 80);
+  return applyHistoryCap(cleanHistoryList(entries)
+    .map(e => e.id === wanted
+      ? { ...e, productionClient: cleanProductionClient(client) } : e));
+}
+function clearHistoryProductionClient(entries, id){
+  return setHistoryProductionClient(entries, id, "");
+}
 /* The default heading: the film idea itself, collapsed and truncated
    for display, exactly as the list has always shown it. */
 function historyEntryDefaultTitle(rawEntry, max){
@@ -1707,13 +1786,23 @@ function historyLocationOptions(entries){
   });
   return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
 }
+/* Every client in use, de-duplicated case-insensitively (first
+   spelling wins) and sorted, for the filter dropdown. */
+function historyClientOptions(entries){
+  const seen = new Map();
+  cleanHistoryList(entries).forEach(e => {
+    if (e.productionClient && !seen.has(e.productionClient.toLowerCase()))
+      seen.set(e.productionClient.toLowerCase(), e.productionClient);
+  });
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+}
 function summarizeHistoryEntry(rawEntry){
   const entry = cleanHistoryEntry(rawEntry);
   if (!entry) return { documentCount: 0, agents: [], titles: [], totalChars: 0,
     starsAwarded: 0, ratedDocuments: 0, verdict: null, mode: "demo", providerLabel: "",
     pinned: false, tags: [], customTitle: "", privateNote: "",
     productionStatus: "", productionPriority: "", productionDueDate: "", productionProgress: "",
-    productionAssignee: "", productionBudget: "", productionLocation: "",
+    productionAssignee: "", productionBudget: "", productionLocation: "", productionClient: "",
     displayTitle: "(no idea text)" };
   const agents = [], titles = [];
   let totalChars = 0, starsAwarded = 0, ratedDocuments = 0;
@@ -1734,6 +1823,7 @@ function summarizeHistoryEntry(rawEntry){
     productionAssignee: entry.productionAssignee,
     productionBudget: entry.productionBudget,
     productionLocation: entry.productionLocation,
+    productionClient: entry.productionClient,
     displayTitle: historyEntryDisplayTitle(entry) };
 }
 function historySummaryText(rawEntry){
@@ -1749,6 +1839,7 @@ function historySummaryText(rawEntry){
   if (s.productionAssignee) parts.push(productionAssigneeLabel(s.productionAssignee));
   if (s.productionBudget) parts.push(productionBudgetLabel(s.productionBudget));
   if (s.productionLocation) parts.push(productionLocationLabel(s.productionLocation));
+  if (s.productionClient) parts.push(productionClientLabel(s.productionClient));
   if (s.verdict) parts.push(`Judge: ${s.verdict}`);
   if (s.ratedDocuments) parts.push(`${s.starsAwarded} star(s) awarded`);
   return parts.join(" · ");
@@ -1809,6 +1900,8 @@ function cleanHistoryBackupEntries(list){
         || entry.productionBudget,
       productionLocation: newer.productionLocation || existing.productionLocation
         || entry.productionLocation,
+      productionClient: newer.productionClient || existing.productionClient
+        || entry.productionClient,
       tags: mergeProductionTags(existing.tags, entry.tags) });
   });
   return { entries: [...byId.values()], invalid, duplicates };
@@ -1885,7 +1978,7 @@ function mergeProductionHistoryBackup(existing, incoming){
        conflict on an older/equal copy keeps the status already here.
        The priority, the deadline, progress (0 counts as set), the
        assignee, the budget (a zero amount counts as set) and the
-       location follow the same rule too. */
+       location and the client follow the same rule too. */
     const mergedTags = mergeProductionTags(current.tags, entry.tags);
     if (entry.updatedAt > current.updatedAt) {
       byId.set(entry.id, { ...entry,
@@ -1901,6 +1994,7 @@ function mergeProductionHistoryBackup(existing, incoming){
         productionAssignee: entry.productionAssignee || current.productionAssignee,
         productionBudget: entry.productionBudget || current.productionBudget,
         productionLocation: entry.productionLocation || current.productionLocation,
+        productionClient: entry.productionClient || current.productionClient,
         pinned: current.pinned || entry.pinned, tags: mergedTags });
       updated += 1;
     } else if ((entry.pinned && !current.pinned)
@@ -1913,7 +2007,8 @@ function mergeProductionHistoryBackup(existing, incoming){
         || (current.productionProgress === "" && entry.productionProgress !== "")
         || (!current.productionAssignee && entry.productionAssignee)
         || (!current.productionBudget && entry.productionBudget)
-        || (!current.productionLocation && entry.productionLocation)) {
+        || (!current.productionLocation && entry.productionLocation)
+        || (!current.productionClient && entry.productionClient)) {
       byId.set(entry.id, { ...current,
         customTitle: current.customTitle || entry.customTitle,
         privateNote: current.privateNote || entry.privateNote,
@@ -1924,6 +2019,7 @@ function mergeProductionHistoryBackup(existing, incoming){
         productionAssignee: current.productionAssignee || entry.productionAssignee,
         productionBudget: current.productionBudget || entry.productionBudget,
         productionLocation: current.productionLocation || entry.productionLocation,
+        productionClient: current.productionClient || entry.productionClient,
         pinned: current.pinned || entry.pinned, tags: mergedTags });
       updated += 1;
     } else duplicates += 1;
@@ -1981,6 +2077,7 @@ function historyEntrySearchText(rawEntry){
       ? formatProductionBudgetAmount(entry.productionBudget.amount) : "",
     productionBudgetLabel(entry.productionBudget),
     entry.productionLocation, productionLocationLabel(entry.productionLocation),
+    entry.productionClient, productionClientLabel(entry.productionClient),
     entry.verdict || "",
     entry.createdAt, entry.createdAt.slice(0, 10),
     entry.pinned ? "pinned favourite favorite" : "",
@@ -1993,13 +2090,14 @@ function historyEntrySearchText(rawEntry){
     entry.productionAssignee ? "assignee assigned responsible" : "",
     entry.productionBudget ? "budget money cost" : "",
     entry.productionLocation ? "location place venue" : "",
+    entry.productionClient ? "client customer for" : "",
     entry.tags.join(" ")];
   entry.documents.forEach(d => parts.push(d.agent, d.title, d.text));
   entry.conversation.forEach(m => parts.push(m.who, m.text));
   entry.customAgents.forEach(a => parts.push(a.name, a.role, a.label));
   return parts.join("\n").toLowerCase();
 }
-function matchesHistoryFilter(rawEntry, query, mode, pinnedOnly, tag, statusFilter, priorityFilter, dueDateFilter, progressFilter, assigneeFilter, now, budgetFilter, locationFilter){
+function matchesHistoryFilter(rawEntry, query, mode, pinnedOnly, tag, statusFilter, priorityFilter, dueDateFilter, progressFilter, assigneeFilter, now, budgetFilter, locationFilter, clientFilter){
   const entry = cleanHistoryEntry(rawEntry);
   if (!entry) return false;
   const wanted = cleanHistoryFilterMode(mode);
@@ -2043,6 +2141,11 @@ function matchesHistoryFilter(rawEntry, query, mode, pinnedOnly, tag, statusFilt
   if (wantedLocation.startsWith("location:")
       && entry.productionLocation.toLowerCase()
         !== wantedLocation.slice(9).toLowerCase()) return false;
+  const wantedClient = cleanHistoryClientFilter(clientFilter);
+  if (wantedClient === "unset" && entry.productionClient) return false;
+  if (wantedClient.startsWith("client:")
+      && entry.productionClient.toLowerCase()
+        !== wantedClient.slice(7).toLowerCase()) return false;
   const terms = historySearchTerms(query);
   if (!terms.length) return true;
   const haystack = historyEntrySearchText(entry);
@@ -2051,9 +2154,9 @@ function matchesHistoryFilter(rawEntry, query, mode, pinnedOnly, tag, statusFilt
 /* Filtered view keeps the stored pinned-first, then newest order and the
    cap; search, mode and pinned-only combine (all must pass), and the
    underlying history list is returned untouched when nothing is filtered. */
-function filterProductionHistory(entries, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter, dueDateFilter, progressFilter, assigneeFilter, now, budgetFilter, locationFilter){
+function filterProductionHistory(entries, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter, dueDateFilter, progressFilter, assigneeFilter, now, budgetFilter, locationFilter, clientFilter){
   return sortProductionHistory(cleanHistoryList(entries)
-    .filter(entry => matchesHistoryFilter(entry, query, mode, pinnedOnly, tag, statusFilter, priorityFilter, dueDateFilter, progressFilter, assigneeFilter, now, budgetFilter, locationFilter)), sort);
+    .filter(entry => matchesHistoryFilter(entry, query, mode, pinnedOnly, tag, statusFilter, priorityFilter, dueDateFilter, progressFilter, assigneeFilter, now, budgetFilter, locationFilter, clientFilter)), sort);
 }
 /* Sorting is a view over cleaned history only, exactly like search/filter:
    it reorders a copy for display and never mutates, stores or exports
@@ -2110,7 +2213,7 @@ function sortProductionHistory(entries, sort){
   return cleanHistoryList(entries)
     .sort((a, b) => compareHistoryEntriesBySort(a, b, sort));
 }
-function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter, dueDateFilter, progressFilter, assigneeFilter, budgetFilter, locationFilter){
+function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter, dueDateFilter, progressFilter, assigneeFilter, budgetFilter, locationFilter, clientFilter){
   const terms = historySearchTerms(query);
   const wanted = cleanHistoryFilterMode(mode);
   const pinned = cleanHistoryPinnedOnly(pinnedOnly);
@@ -2122,10 +2225,11 @@ function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sor
   const wantedAssignee = cleanHistoryAssigneeFilter(assigneeFilter);
   const wantedBudget = cleanHistoryBudgetFilter(budgetFilter);
   const wantedLocation = cleanHistoryLocationFilter(locationFilter);
+  const wantedClient = cleanHistoryClientFilter(clientFilter);
   if (!total) return "Nothing to search yet — past productions will appear here.";
   const sortLabel = historySortLabel(sort).toLowerCase();
-  if (!terms.length && wanted === "all" && !pinned && !wantedTag && wantedStatus === "all" && wantedPriority === "all" && wantedDueDate === "all" && wantedProgress === "all" && wantedAssignee === "all" && wantedBudget === "all" && wantedLocation === "all")
-    return `Showing all ${total} past production(s), sorted ${sortLabel}. Search words must all match (title, private note, status, priority, deadline, progress, assignee, budget, location, idea, agents, documents, chat, verdict, tags or date); sorting is view-only and is never saved.`;
+  if (!terms.length && wanted === "all" && !pinned && !wantedTag && wantedStatus === "all" && wantedPriority === "all" && wantedDueDate === "all" && wantedProgress === "all" && wantedAssignee === "all" && wantedBudget === "all" && wantedLocation === "all" && wantedClient === "all")
+    return `Showing all ${total} past production(s), sorted ${sortLabel}. Search words must all match (title, private note, status, priority, deadline, progress, assignee, budget, location, client, idea, agents, documents, chat, verdict, tags or date); sorting is view-only and is never saved.`;
   const what = [terms.length ? `matching "${terms.join(" ")}"` : "",
     wanted !== "all" ? (wanted === "live" ? "Live only" : "Demo only") : "",
     pinned ? "Pinned only" : "",
@@ -2151,7 +2255,10 @@ function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sor
         ? `budgeted in ${wantedBudget.slice(9)}` : "",
     wantedLocation === "unset" ? "with no location set"
       : wantedLocation.startsWith("location:")
-        ? `located at "${wantedLocation.slice(9)}"` : ""
+        ? `located at "${wantedLocation.slice(9)}"` : "",
+    wantedClient === "unset" ? "with no client set"
+      : wantedClient.startsWith("client:")
+        ? `for client "${wantedClient.slice(7)}"` : ""
     ].filter(Boolean).join(", ");
   return shown
     ? `Showing ${shown} of ${total} past production(s) ${what}, sorted ${sortLabel}. Clear the search to see them all — filtering and sorting never delete or change history.`
@@ -2253,6 +2360,7 @@ function computeProductionHistoryStats(entries, now){
     assignees: [], assigneeUnset: 0,
     budgets: [], budgetSet: 0, budgetUnset: 0,
     locations: [], locationUnset: 0,
+    clients: [], clientUnset: 0,
     verdicts: { pass: 0, fail: 0, none: 0, judged: 0, passRate: null },
     providers: [], models: [], topTags: [],
     documents: 0,
@@ -2262,7 +2370,7 @@ function computeProductionHistoryStats(entries, now){
   };
   const providerCounts = new Map(), modelCounts = new Map(), tagCounts = new Map();
   const statusCounts = new Map(), priorityCounts = new Map(), assigneeCounts = new Map();
-  const budgetTotals = new Map(), locationCounts = new Map();
+  const budgetTotals = new Map(), locationCounts = new Map(), clientCounts = new Map();
   let usageCostTotal = 0, usageCostComplete = true;
   let progressTotal = 0, progressCount = 0;
   list.forEach(entry => {
@@ -2311,6 +2419,12 @@ function computeProductionHistoryStats(entries, now){
       locationCounts.set(key, { label: seen ? seen.label : entry.productionLocation,
         count: (seen ? seen.count : 0) + 1 });
     } else stats.locationUnset += 1;
+    if (entry.productionClient){
+      const key = entry.productionClient.toLowerCase();
+      const seen = clientCounts.get(key);
+      clientCounts.set(key, { label: seen ? seen.label : entry.productionClient,
+        count: (seen ? seen.count : 0) + 1 });
+    } else stats.clientUnset += 1;
     entry.tags.forEach(tag => {
       const key = tag.toLowerCase();
       const seen = tagCounts.get(key);
@@ -2366,6 +2480,9 @@ function computeProductionHistoryStats(entries, now){
   stats.locations = [...locationCounts.values()]
     .sort((a, b) => b.count - a.count
       || a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
+  stats.clients = [...clientCounts.values()]
+    .sort((a, b) => b.count - a.count
+      || a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
   stats.providers = historyStatsBreakdown(providerCounts);
   stats.models = historyStatsBreakdown(modelCounts);
   stats.distinctTags = tagCounts.size;
@@ -2410,6 +2527,8 @@ function formatProductionHistoryStatsLines(stats){
       + ` · no budget set: ${s.budgetUnset || 0}`,
     `Locations: ${(s.locations && s.locations.length) ? breakdown(s.locations) : "none set yet"}`
       + ` · no location set: ${s.locationUnset || 0}`,
+    `Clients: ${(s.clients && s.clients.length) ? breakdown(s.clients) : "none set yet"}`
+      + ` · no client set: ${s.clientUnset || 0}`,
     `Judge verdicts: PASS ${s.verdicts.pass} · FAIL ${s.verdicts.fail} · not recorded ${s.verdicts.none}`
       + (s.verdicts.passRate === null ? "" : ` (${s.verdicts.passRate}% pass of judged)`),
     `Providers: ${breakdown(s.providers)}`,
@@ -2497,6 +2616,7 @@ function summarizeCompareEntry(entry){
     productionAssignee: cleanProductionAssignee(entry.productionAssignee),
     productionBudget: cleanProductionBudget(entry.productionBudget),
     productionLocation: cleanProductionLocation(entry.productionLocation),
+    productionClient: cleanProductionClient(entry.productionClient),
     displayTitle: entry.customTitle
       ? redactCompareText(entry.customTitle, PRODUCTION_TITLE_MAX_LENGTH)
       : redactCompareText(historyEntryDefaultTitle(entry, 300), 300),
@@ -2540,6 +2660,8 @@ function buildProductionComparison(rawA, rawB){
     sameBudget: sameProductionBudget(left.productionBudget, right.productionBudget),
     sameLocation: left.productionLocation.toLowerCase()
       === right.productionLocation.toLowerCase(),
+    sameClient: left.productionClient.toLowerCase()
+      === right.productionClient.toLowerCase(),
     sameVerdict: left.verdict === right.verdict,
     tags: compareSetOverlap(left.tags, right.tags),
     agents: compareSetOverlap(left.agents, right.agents),
@@ -2606,6 +2728,11 @@ function formatProductionComparisonLines(comparison){
       ? [`Location: ${a.productionLocation || "(no location set)"} vs `
         + `${b.productionLocation || "(no location set)"}`
         + (comparison.sameLocation ? " (same)" : " (different)")]
+      : []),
+    ...((a.productionClient || b.productionClient)
+      ? [`Client: ${a.productionClient || "(no client set)"} vs `
+        + `${b.productionClient || "(no client set)"}`
+        + (comparison.sameClient ? " (same)" : " (different)")]
       : []),
     ...(a.customTitle || b.customTitle
       ? [`Custom titles: ${a.customTitle || "(none — film idea shown)"} vs `
@@ -2713,7 +2840,8 @@ function buildBulkHistoryMarkdown(entries, selection, exportedAt){
         + `${entry.productionProgress !== "" ? `, Progress: ${entry.productionProgress}%` : ""}`
         + `${entry.productionAssignee ? `, Assignee: ${markdownAssigneeText(entry.productionAssignee)}` : ""}`
         + `${entry.productionBudget ? `, Budget: ${entry.productionBudget.currency} ${formatProductionBudgetAmount(entry.productionBudget.amount)}` : ""}`
-        + `${entry.productionLocation ? `, Location: ${markdownLocationText(entry.productionLocation)}` : ""})`
+        + `${entry.productionLocation ? `, Location: ${markdownLocationText(entry.productionLocation)}` : ""}`
+        + `${entry.productionClient ? `, Client: ${markdownClientText(entry.productionClient)}` : ""})`
         + (noteExcerpt ? ` — Note: ${noteExcerpt}` : "");
     }),
     ""];
@@ -3585,14 +3713,34 @@ function renderProductionHistory(){
         `<option value="location:${esc(a)}"${locationFilter === `location:${a}` ? " selected" : ""}>${esc(a)}</option>`).join("");
     els.productionHistoryLocationFilter.value = locationFilter;
   }
-  const visible = filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter, dueDateFilter, progressFilter, assigneeFilter, undefined, budgetFilter, locationFilter);
+  /* Client dropdown lists every client in use plus No client set;
+     a selection whose client was cleared from its last production
+     falls back to All clients. View-only like the rest. */
+  let clientFilter = "all";
+  if (els.productionHistoryClientFilter){
+    const wanted = cleanHistoryClientFilter(els.productionHistoryClientFilter.value);
+    const options = historyClientOptions(productionHistory);
+    clientFilter = wanted === "unset" ? "unset"
+      : wanted.startsWith("client:")
+        ? (options.find(a => a.toLowerCase() === wanted.slice(7).toLowerCase())
+            ? `client:${options.find(a => a.toLowerCase() === wanted.slice(7).toLowerCase())}`
+            : "all")
+        : "all";
+    els.productionHistoryClientFilter.innerHTML =
+      `<option value="all"${clientFilter === "all" ? " selected" : ""}>All clients</option>`
+      + `<option value="unset"${clientFilter === "unset" ? " selected" : ""}>No client set</option>`
+      + options.map(a =>
+        `<option value="client:${esc(a)}"${clientFilter === `client:${a}` ? " selected" : ""}>${esc(a)}</option>`).join("");
+    els.productionHistoryClientFilter.value = clientFilter;
+  }
+  const visible = filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter, dueDateFilter, progressFilter, assigneeFilter, undefined, budgetFilter, locationFilter, clientFilter);
   const pinnedCount = productionHistory.filter(e => e.pinned).length;
   els.productionHistoryStatus.textContent = productionHistory.length
-    ? `${productionHistory.length} past production(s) saved in this browser only (${pinnedCount} pinned; pinned first, then newest, max ${PRODUCTION_HISTORY_CAP} kept — the cap drops the oldest unpinned first, so pinned favourites stay; if all ${PRODUCTION_HISTORY_CAP} are pinned, unpin or delete one to make room for new productions). Pin keeps a favourite at the top; rename one with a custom title (blank restores its film idea as the heading), add a private note to it, set its workflow status (Idea to Done, or Shelved), set its priority (Low to Urgent), set its deadline (due date), set its progress percent, set who it is assigned to (assignee), set its budget (amount and currency), set where it is set or shot (location), or tag it to group and filter it; Restore puts one back on screen; Reuse as new draft loads one's idea (and recorded provider/model) into the composer as a fresh draft, original unchanged; your API key is never stored here and history (pins, titles, private notes, statuses, priorities, deadlines, progress, assignees, budgets, locations and tags included) is never in the setup export.`
-    : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Pin a favourite to keep it at the top and safe from the cap, rename productions with custom titles, add private notes, set workflow statuses, priorities, deadlines, progress, assignees, budgets and locations, and tag them to group them. Your API key is never stored here and history is never in the setup export.`;
+    ? `${productionHistory.length} past production(s) saved in this browser only (${pinnedCount} pinned; pinned first, then newest, max ${PRODUCTION_HISTORY_CAP} kept — the cap drops the oldest unpinned first, so pinned favourites stay; if all ${PRODUCTION_HISTORY_CAP} are pinned, unpin or delete one to make room for new productions). Pin keeps a favourite at the top; rename one with a custom title (blank restores its film idea as the heading), add a private note to it, set its workflow status (Idea to Done, or Shelved), set its priority (Low to Urgent), set its deadline (due date), set its progress percent, set who it is assigned to (assignee), set its budget (amount and currency), set where it is set or shot (location), set who it is for (client), or tag it to group and filter it; Restore puts one back on screen; Reuse as new draft loads one's idea (and recorded provider/model) into the composer as a fresh draft, original unchanged; your API key is never stored here and history (pins, titles, private notes, statuses, priorities, deadlines, progress, assignees, budgets, locations, clients and tags included) is never in the setup export.`
+    : `No past productions yet. Finish (or stop) a production and it is saved here automatically — idea, date, mode and documents, in this browser only, max ${PRODUCTION_HISTORY_CAP} kept. Pin a favourite to keep it at the top and safe from the cap, rename productions with custom titles, add private notes, set workflow statuses, priorities, deadlines, progress, assignees, budgets, locations and clients, and tag them to group them. Your API key is never stored here and history is never in the setup export.`;
   if (els.productionHistoryFilterStatus)
     els.productionHistoryFilterStatus.textContent =
-      historyFilterStatusText(productionHistory.length, visible.length, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter, dueDateFilter, progressFilter, assigneeFilter, budgetFilter, locationFilter);
+      historyFilterStatusText(productionHistory.length, visible.length, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter, dueDateFilter, progressFilter, assigneeFilter, budgetFilter, locationFilter, clientFilter);
   if (els.productionHistoryStats){
     /* Stats follow the filter: the main block describes the productions
        currently shown, and when a filter hides some, the all-history
@@ -3611,7 +3759,7 @@ function renderProductionHistory(){
             ? `<p class="history-stats-scope">All history (${allStats.total} production(s)): `
               + `${esc(formatProductionHistoryStatsLines(allStats).join(" · "))}</p>` : "")
         + `<p class="hint">Computed locally from the history saved in this browser — never your API key, never in the setup export, zero network requests.</p>`
-      : `<h4>History summary</h4><p class="hint">No past productions yet — totals (Demo/Live, pinned, tags, statuses, priorities, deadlines, progress, assignees, budgets, locations, verdicts, providers, models, estimated tokens, date range) will appear here.</p>`;
+      : `<h4>History summary</h4><p class="hint">No past productions yet — totals (Demo/Live, pinned, tags, statuses, priorities, deadlines, progress, assignees, budgets, locations, clients, verdicts, providers, models, estimated tokens, date range) will appear here.</p>`;
   }
   /* Comparison is a read-only view: prune picks whose production was
      deleted/cleared, never store the selection, and allow it while a
@@ -3646,6 +3794,7 @@ function renderProductionHistory(){
         + (s.productionAssignee ? `<p>${esc(productionAssigneeLabel(s.productionAssignee))}</p>` : "")
         + (s.productionBudget ? `<p>${esc(productionBudgetLabel(s.productionBudget))}</p>` : "")
         + (s.productionLocation ? `<p>${esc(productionLocationLabel(s.productionLocation))}</p>` : "")
+        + (s.productionClient ? `<p>${esc(productionClientLabel(s.productionClient))}</p>` : "")
         + `<p>${esc(new Date(s.createdAt).toLocaleString())} · ${s.mode === "live" ? "Live" : "Demo"}`
         + `${s.providerLabel ? ` (${esc(s.providerLabel)})` : ""}${s.model ? ` · ${esc(s.model)}` : ""}</p>`
         + `<p>Judge: ${esc(s.verdict || "not recorded")} · ${s.documentCount} document(s)`
@@ -3675,7 +3824,7 @@ function renderProductionHistory(){
   }
   if (els.clearProductionHistoryFilterBtn)
     els.clearProductionHistoryFilterBtn.disabled =
-      !historySearchTerms(query).length && cleanHistoryFilterMode(mode) === "all" && !pinnedOnly && !tag && statusFilter === "all" && priorityFilter === "all" && dueDateFilter === "all" && progressFilter === "all" && assigneeFilter === "all" && budgetFilter === "all" && locationFilter === "all" && sort === "pinned";
+      !historySearchTerms(query).length && cleanHistoryFilterMode(mode) === "all" && !pinnedOnly && !tag && statusFilter === "all" && priorityFilter === "all" && dueDateFilter === "all" && progressFilter === "all" && assigneeFilter === "all" && budgetFilter === "all" && locationFilter === "all" && clientFilter === "all" && sort === "pinned";
   els.clearProductionHistoryBtn.disabled = running || !productionHistory.length;
   /* Backup export is read-only, so it works while a production runs;
      importing merges into history, so it waits until the run stops. */
@@ -3767,6 +3916,13 @@ function renderProductionHistory(){
           </label>
           <button data-history-location-save="${esc(entry.id)}" title="Save this location (blank clears it; secret-looking text is dropped whole — never paste a key as a location)" ${running ? "disabled" : ""}>Save location</button>
           ${entry.productionLocation ? `<span class="history-location-badge">${esc(productionLocationLabel(entry.productionLocation))}</span><button data-history-location-clear="${esc(entry.id)}" title="Clear the location on this production" ${running ? "disabled" : ""}>Clear</button>` : ""}
+        </span>
+        <span class="history-client-edit">
+          <label>Client
+            <input type="text" data-history-client-input="${esc(entry.id)}" value="${esc(entry.productionClient)}" placeholder="Who is it for? Client name (max ${PRODUCTION_CLIENT_MAX_LENGTH} chars)" aria-label="Client for this production — who it is for, a client name (Clear removes it)" title="Who this production is for — saved only in this browser with the history entry, never in the setup export, never sent to a provider" autocomplete="off" ${running ? "disabled" : ""}>
+          </label>
+          <button data-history-client-save="${esc(entry.id)}" title="Save this client (blank clears it; secret-looking text is dropped whole — never paste a key as a client)" ${running ? "disabled" : ""}>Save client</button>
+          ${entry.productionClient ? `<span class="history-client-badge">${esc(productionClientLabel(entry.productionClient))}</span><button data-history-client-clear="${esc(entry.id)}" title="Clear the client on this production" ${running ? "disabled" : ""}>Clear</button>` : ""}
         </span>
         <span class="history-tag-edit">
           <input type="text" data-history-tags-input="${esc(entry.id)}" value="${esc(productionTagsText(entry.tags))}" placeholder="Tags, comma separated (max ${PRODUCTION_TAG_MAX_COUNT}, ${PRODUCTION_TAG_MAX_LENGTH} chars each)" aria-label="Tags for this production, comma separated" autocomplete="off" ${running ? "disabled" : ""}>
@@ -3867,6 +4023,14 @@ function renderProductionHistory(){
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter"){ event.preventDefault(); saveHistoryEntryLocation(input.dataset.historyLocationInput); }
     }));
+  els.productionHistoryList.querySelectorAll("[data-history-client-save]").forEach(btn =>
+    btn.addEventListener("click", () => saveHistoryEntryClient(btn.dataset.historyClientSave)));
+  els.productionHistoryList.querySelectorAll("[data-history-client-clear]").forEach(btn =>
+    btn.addEventListener("click", () => clearHistoryEntryClient(btn.dataset.historyClientClear)));
+  els.productionHistoryList.querySelectorAll("[data-history-client-input]").forEach(input =>
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter"){ event.preventDefault(); saveHistoryEntryClient(input.dataset.historyClientInput); }
+    }));
   els.productionHistoryList.querySelectorAll("[data-history-tags-save]").forEach(btn =>
     btn.addEventListener("click", () => saveHistoryEntryTags(btn.dataset.historyTagsSave)));
   els.productionHistoryList.querySelectorAll("[data-history-tags-input]").forEach(input =>
@@ -3883,7 +4047,7 @@ function renderProductionHistory(){
 }
 function guardHistoryEdit(){
   if (!running) return false;
-  chat("Boss", "Stop the production before pinning, renaming, noting, setting a status, priority, deadline, progress, assignee, budget or location, tagging, restoring, reusing, deleting or clearing production history.");
+  chat("Boss", "Stop the production before pinning, renaming, noting, setting a status, priority, deadline, progress, assignee, budget, location or client, tagging, restoring, reusing, deleting or clearing production history.");
   return true;
 }
 /* Record (or update) the production on screen. Called as each document
@@ -3909,6 +4073,7 @@ function recordProductionHistory(idea){
     productionAssignee: existing ? existing.productionAssignee : "",
     productionBudget: existing ? existing.productionBudget : "",
     productionLocation: existing ? existing.productionLocation : "",
+    productionClient: existing ? existing.productionClient : "",
     model: currentRunModel || (existing ? existing.model : ""),
     usageSummary: buildUsageSummary(usageDelta(usage, usageBaseline), agents, null)
       || (existing ? existing.usageSummary : null),
@@ -4261,6 +4426,48 @@ function clearHistoryEntryLocation(id){
   renderProductionHistory();
   feed(`<b>Production location cleared</b> — ${esc(new Date(entry.createdAt).toLocaleString())} has no location set now. Documents on screen, project memory and your saved key are untouched.`);
 }
+/* Set/clear who one past production is for: the input holds its
+   client (a client name; blank clears it). Cleaned on save
+   (whitespace collapsed, capped, secret-looking text dropped whole
+   — a wholly secret-looking client is rejected and the entry is
+   left unchanged), saved only in the browser-local history store —
+   never in the setup export, never sent to a provider, never a key,
+   no network. Idea, title, note, status, priority, deadline,
+   progress, assignee, budget, location, documents, pin, tags, dates
+   and order are untouched, and it is paused while a production runs. */
+function saveHistoryEntryClient(id){
+  if (guardHistoryEdit()) return;
+  const entry = productionHistory.find(e => e.id === id);
+  if (!entry) { renderProductionHistory(); return; }
+  const input = els.productionHistoryList
+    ? els.productionHistoryList.querySelector(`[data-history-client-input="${CSS.escape(id)}"]`) : null;
+  const rawClient = input ? input.value : "";
+  const client = cleanProductionClient(rawClient);
+  if (rawClient.trim() && !client){
+    renderProductionHistory();
+    feed(`<b>Client not saved</b> — that looked secret-like, so it was dropped whole and this production (${esc(new Date(entry.createdAt).toLocaleString())}) is unchanged. Never paste an API key as a client; your key is never stored in history.`);
+    return;
+  }
+  productionHistory = setHistoryProductionClient(productionHistory, id, client);
+  saveProductionHistory();
+  renderProductionHistory();
+  if (client){
+    const cleanedNote = client !== rawClient.replace(/\s+/g, " ").trim()
+      ? " It was cleaned on save (whitespace or the length cap)." : "";
+    feed(`<b>Production client set</b> — "${esc(historyEntryDisplayTitle(entry))}" (${esc(new Date(entry.createdAt).toLocaleString())}) is for client ${esc(client)}.${cleanedNote} Filter by client above or search the client name. Saved only in this browser with the history entry; it travels in the history backup and this production's Markdown pack, is never in the setup export and is never sent to a provider. Clear removes it.`);
+  } else {
+    feed(`<b>Production client cleared</b> — ${esc(new Date(entry.createdAt).toLocaleString())} has no client set now. Documents on screen, project memory and your saved key are untouched.`);
+  }
+}
+function clearHistoryEntryClient(id){
+  if (guardHistoryEdit()) return;
+  const entry = productionHistory.find(e => e.id === id);
+  if (!entry) { renderProductionHistory(); return; }
+  productionHistory = clearHistoryProductionClient(productionHistory, id);
+  saveProductionHistory();
+  renderProductionHistory();
+  feed(`<b>Production client cleared</b> — ${esc(new Date(entry.createdAt).toLocaleString())} has no client set now. Documents on screen, project memory and your saved key are untouched.`);
+}
 /* Add/edit/remove tags on one past production: the edit box holds the
    whole comma-separated list (edit it to add or remove), each chip has
    its own ×, and clicking a chip filters by that tag. Cleaned on save
@@ -4528,8 +4735,9 @@ if (els.selectShownHistoryBulkBtn) els.selectShownHistoryBulkBtn.addEventListene
   const assigneeFilter = els.productionHistoryAssigneeFilter ? els.productionHistoryAssigneeFilter.value : "all";
   const budgetFilter = els.productionHistoryBudgetFilter ? els.productionHistoryBudgetFilter.value : "all";
   const locationFilter = els.productionHistoryLocationFilter ? els.productionHistoryLocationFilter.value : "all";
+  const clientFilter = els.productionHistoryClientFilter ? els.productionHistoryClientFilter.value : "all";
   historyBulkSelection = selectShownHistoryBulk(historyBulkSelection, productionHistory,
-    filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter, dueDateFilter, progressFilter, assigneeFilter, undefined, budgetFilter, locationFilter));
+    filterProductionHistory(productionHistory, query, mode, pinnedOnly, tag, sort, statusFilter, priorityFilter, dueDateFilter, progressFilter, assigneeFilter, undefined, budgetFilter, locationFilter, clientFilter));
   renderProductionHistory();
 });
 if (els.clearHistoryBulkBtn) els.clearHistoryBulkBtn.addEventListener("click", () => {
@@ -4538,7 +4746,7 @@ if (els.clearHistoryBulkBtn) els.clearHistoryBulkBtn.addEventListener("click", (
 });
 if (els.exportHistoryBulkBtn) els.exportHistoryBulkBtn.addEventListener("click", exportSelectedHistory);
 if (els.deleteHistoryBulkBtn) els.deleteHistoryBulkBtn.addEventListener("click", deleteSelectedHistory);
-[els.productionHistorySearch, els.productionHistoryModeFilter, els.productionHistoryPinnedOnly, els.productionHistoryTagFilter, els.productionHistoryStatusFilter, els.productionHistoryPriorityFilter, els.productionHistoryDueDateFilter, els.productionHistoryProgressFilter, els.productionHistoryAssigneeFilter, els.productionHistoryBudgetFilter, els.productionHistoryLocationFilter, els.productionHistorySort].forEach(el => {
+[els.productionHistorySearch, els.productionHistoryModeFilter, els.productionHistoryPinnedOnly, els.productionHistoryTagFilter, els.productionHistoryStatusFilter, els.productionHistoryPriorityFilter, els.productionHistoryDueDateFilter, els.productionHistoryProgressFilter, els.productionHistoryAssigneeFilter, els.productionHistoryBudgetFilter, els.productionHistoryLocationFilter, els.productionHistoryClientFilter, els.productionHistorySort].forEach(el => {
   if (el) el.addEventListener("input", renderProductionHistory);
   if (el) el.addEventListener("change", renderProductionHistory);
 });
@@ -4554,6 +4762,7 @@ if (els.clearProductionHistoryFilterBtn) els.clearProductionHistoryFilterBtn.add
   if (els.productionHistoryAssigneeFilter) els.productionHistoryAssigneeFilter.value = "all";
   if (els.productionHistoryBudgetFilter) els.productionHistoryBudgetFilter.value = "all";
   if (els.productionHistoryLocationFilter) els.productionHistoryLocationFilter.value = "all";
+  if (els.productionHistoryClientFilter) els.productionHistoryClientFilter.value = "all";
   if (els.productionHistorySort) els.productionHistorySort.value = "pinned";
   renderProductionHistory();
   if (els.productionHistorySearch) els.productionHistorySearch.focus();
@@ -4652,12 +4861,13 @@ els.downloadDocsBtn.addEventListener("click", () => {
     productionAssignee: saved ? saved.productionAssignee : "",
     productionBudget: saved ? saved.productionBudget : "",
     productionLocation: saved ? saved.productionLocation : "",
+    productionClient: saved ? saved.productionClient : "",
     usageSummary: buildUsageSummary(usage, agents, getUsagePrices()),
     usageNote: "Session meter total since the last reset, so it can include earlier productions in this session.",
     starLines: formatStarsMarkdown(starLedger)
   });
   downloadText(filename, md, "text/markdown");
-  feed(`<b>Production pack downloaded</b> — ${esc(filename)}: film idea, date, ${currentRunMode === "live" ? "provider/model, " : ""}Judge verdict, custom title, private note, status, priority, deadline, progress, assignee, budget, location and tags (when set), conversation, every document in order, usage estimate and any Judge reward stars, in one Markdown file. No API key is ever included.`);
+  feed(`<b>Production pack downloaded</b> — ${esc(filename)}: film idea, date, ${currentRunMode === "live" ? "provider/model, " : ""}Judge verdict, custom title, private note, status, priority, deadline, progress, assignee, budget, location, client and tags (when set), conversation, every document in order, usage estimate and any Judge reward stars, in one Markdown file. No API key is ever included.`);
 });
 els.exportSetupBtn.addEventListener("click", () => {
   /* Only shareable settings are passed in — the API key is never read here. */
