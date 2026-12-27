@@ -365,6 +365,62 @@ document window line by line where the provider supports streaming.
   order are untouched, re-running or re-rating never wipes
   progress, it is paused while a production runs, and it is
   local-only, so Demo mode still makes zero network requests.
+  **Assignee** says who is responsible for a production: type a
+  name or role (for example "Ali — editor") in the Assignee box on
+  its entry and **Save assignee** (or Enter); **Clear**, or saving a
+  blank box, removes it. The entry shows an **Assignee: name**
+  badge, it is found by search (search the name, or "assignee"),
+  limits the list via the **Assignee** filter (every assignee in
+  use, or **No assignee set** — combining with search, mode, Pinned
+  only, tag, status, priority, deadline and progress, and **Clear
+  search** resets it), is totalled in the History summary (each
+  assignee, plus how many have no assignee set), and shows in
+  Compare and Markdown exports (bulk index and each pack's Assignee
+  line). Assignees are cleaned everywhere they are read: whitespace
+  is collapsed, the name is capped at 60 characters, and
+  non-string values and secret-looking text — never paste a key as
+  an assignee — clean to no assignee set. Assignees are stored only
+  in this browser with the history entry, travel in the history
+  backup (a merge never strips an assignee: a newer copy's assignee
+  wins, an unset copy adopts the other copy's) and in that
+  production's pack download — never in the setup export, and never
+  sent to a provider. Changing an assignee changes nothing else —
+  idea, title, note, status, priority, deadline, progress,
+  documents, pin, tags, dates and order are untouched, re-running
+  or re-rating never wipes an assignee, it is paused while a
+  production runs, and it is local-only, so Demo mode still makes
+  zero network requests.
+  **Budget** says how much money a production is budgeted at: type
+  an amount and a three-letter currency code (for example 50000 and
+  PKR) in the Budget boxes on its entry and **Save budget** (or
+  Enter); **Clear**, or saving both boxes blank, removes it, and a
+  zero amount is kept as a real zero budget, different from no
+  budget set. The entry shows a **Budget: PKR 50,000.00** badge, it
+  is found by search (search the amount, the currency, or
+  "budget"), limits the list via the **Budget** filter (**Budget
+  set**, **No budget set**, or one currency in use — combining with
+  search, mode, Pinned only, tag, status, priority, deadline,
+  progress and assignee, and **Clear search** resets it), is
+  totalled in the History summary (totals per currency only —
+  amounts in different currencies are never added together or
+  converted — plus how many have no budget set), and shows in
+  Compare and Markdown exports (bulk index and each pack's Budget
+  line). Only a finite non-negative amount up to 1,000,000,000,000
+  (rounded to cents) with an allowlisted three-letter currency code
+  is ever stored: the value is cleaned everywhere it is read, so
+  negatives, over-cap or non-numeric amounts, missing or
+  non-allowlisted currencies, non-object values and secret-looking
+  text — never paste a key as a budget — clean to no budget set.
+  Budgets are stored only in this browser with the history entry,
+  travel in the history backup (a merge never strips a budget: a
+  newer copy's budget wins, an unset copy adopts the other copy's,
+  and a zero amount counts as set) and in that production's pack
+  download — never in the setup export, and never sent to a
+  provider. Changing a budget changes nothing else — idea, title,
+  note, status, priority, deadline, progress, assignee, documents,
+  pin, tags, dates and order are untouched, re-running or re-rating
+  never wipes a budget, it is paused while a production runs, and
+  it is local-only, so Demo mode still makes zero network requests.
   **Tags** group productions your way: each entry has a tag box —
   type short labels comma-separated and **Save tags** to add or edit
   them, × on a tag chip removes one tag, and clicking a chip filters
@@ -379,18 +435,23 @@ document window line by line where the provider supports streaming.
   **Search / filter history** finds a past production fast: type words
   (every word must match — searched across the custom title, film
   idea, private
-  note, status, priority, deadline, agents, document titles and text, conversation, custom
+  note, status, priority, deadline, progress, assignee, budget, agents, document titles and text, conversation, custom
   agents, Judge verdict
   PASS/FAIL, provider name, tags and date) and/or limit the list to
   Demo only or Live only, **Pinned only**, one **Tag** from the
   dropdown of tags in use, one **Status** (or **No status set**)
   and/or one **Priority** (or **No priority set**) and/or one
   **Deadline** (**Overdue**, **Due today**, **Upcoming** or **No
-  deadline**) (search, mode, pinned-only, tag, status, priority and
-  deadline combine — all must pass),
+  deadline**), one **Progress** (**Not started**, **In progress**,
+  **Complete** or **No progress set**), one **Assignee**
+  (every assignee in use, or **No assignee set**) and/or one
+  **Budget** (**Budget set**, **No budget set**, or one currency
+  in use) (search, mode, pinned-only, tag, status, priority,
+  deadline, progress, assignee and budget combine — all must pass),
   with a live "showing X of Y" count and a **Clear search** button
   that also clears the pinned-only tick, the tag filter, the status
-  filter, the priority filter and the deadline filter.
+  filter, the priority filter, the deadline filter, the progress
+  filter, the assignee filter and the budget filter.
   Filtering is view-only — it never deletes or changes stored
   history, project memory, settings or your key, the search text itself
   is never saved anywhere, and it works in Demo mode with zero network
@@ -399,7 +460,7 @@ document window line by line where the provider supports streaming.
   order, the default), **Newest first**, **Oldest first**, **Judge
   verdict** (PASS, then FAIL, then not recorded), **Most documents** or
   **Longest idea**. Sorting combines with search, Demo/Live,
-  Pinned-only, tag, status, priority and deadline (filters pick the set, sort orders it).
+  Pinned-only, tag, status, priority, deadline, progress, assignee and budget (filters pick the set, sort orders it).
   Newest/Oldest are pure date order — a pinned favourite keeps its
   PINNED badge but not the top slot, so use Pinned first or Pinned only
   to keep favourites on top — while verdict/documents/idea sorts keep
@@ -413,7 +474,11 @@ document window line by line where the provider supports streaming.
   Demo vs Live, pinned, tagged (with distinct-tag count), with a private note, workflow
   statuses (in workflow order, plus how many have no status set),
   priorities (low to urgent, plus how many have no priority set),
-  deadlines (overdue, due today, upcoming, and how many have no deadline), Judge
+  deadlines (overdue, due today, upcoming, and how many have no deadline),
+  progress (not started, in progress, complete, no progress set,
+  plus the average percent), assignees (each assignee in use, plus
+  how many have no assignee set), budgets (totals per currency,
+  plus how many have no budget set), Judge
   PASS/FAIL/not-recorded with pass rate, provider and model
   breakdowns, top tags, document count, estimated tokens total (only
   from productions that recorded usage; older ones count as not
@@ -429,9 +494,11 @@ document window line by line where the provider supports streaming.
   **Compare productions** puts any two past productions side by
   side: press **Compare** on two entries (picking a third replaces
   the oldest pick, **Clear comparison** resets) to see each custom
-  title (or film idea), private note, status, priority, deadline and idea,
+  title (or film idea), private note, status, priority, deadline,
+  progress, assignee, budget and idea,
   date, mode/provider/model, Judge verdict and tags, plus the
-  differences — verdict, status, priority and deadline same/different, document and character
+  differences — verdict, status, priority, deadline, progress,
+  assignee and budget same/different, document and character
   counts, stars awarded, estimated usage (a delta only when both
   productions recorded usage, never invented), shared vs unique
   tags, agents, document titles and custom agents, idea wording
@@ -497,7 +564,7 @@ document window line by line where the provider supports streaming.
 - **Production history backup export/import** — **Export history
   backup (.json, no key)** in the Production history panel saves every
   past production (pins, custom titles, private notes, statuses,
-  priorities, deadlines and tags included) as one validated JSON file
+  priorities, deadlines, progress, assignees, budgets and tags included) as one validated JSON file
   (`studio-chat-history-backup-YYYY-MM-DD.json`), and **Import history
   backup** brings it into another browser. This is a separate,
   deliberate file: history is still never in the shareable setup
@@ -511,7 +578,9 @@ document window line by line where the provider supports streaming.
   private note is never stripped either (same rule), a workflow
   status is never stripped either (same rule), a priority is never
   stripped either (same rule), a deadline is never stripped either
-  (same rule), tags
+  (same rule), progress is never stripped either (same rule), an
+  assignee is never stripped either (same rule), a budget is never
+  stripped either (same rule), tags
   from either copy are kept (union, cleaned and capped), and only the
   max-12 cap trims (oldest unpinned
   first, pinned kept). The import reports honest counts (new /
@@ -710,6 +779,36 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   progress), browser-local only, never sent to a provider, never
   the API key, setup export still excludes history and progress,
   paused while running, demo included with zero network.
+- **Done:** assignee per past production — Assignee text input on
+  each history entry (name or role, Save assignee / Enter, Clear
+  removes it), badge on the entry, Assignee filter (every assignee
+  in use or No assignee set, combining with search + Demo/Live +
+  Pinned only + tag + status + priority + deadline + progress,
+  Clear search resets it), assignee in search, History summary
+  counts, Compare and Markdown exports (bulk index, pack Assignee
+  line), cleaned everywhere it is read (whitespace collapsed, max
+  60 characters; non-string and secret-looking values clean to no
+  assignee set), preserved on re-record/re-rate, included in the
+  history backup export/import (merge never strips an assignee),
+  browser-local only, never sent to a provider, never the API key,
+  setup export still excludes history and assignees, paused while
+  running, demo included with zero network.
+- **Done:** budget per past production — Budget amount + currency
+  inputs on each history entry (Save budget / Enter, Clear removes
+  it, zero kept as a real zero budget), badge on the entry, Budget
+  filter (Budget set / No budget set / one currency in use,
+  combining with search + Demo/Live + Pinned only + tag + status +
+  priority + deadline + progress + assignee, Clear search resets
+  it), budget in search, History summary totals per currency,
+  Compare and Markdown exports (bulk index, pack Budget line),
+  cleaned everywhere it is read (finite non-negative amount up to
+  1,000,000,000,000 rounded to cents, allowlisted three-letter
+  currency; invalid, non-object and secret-looking values clean to
+  no budget set), preserved on re-record/re-rate, included in the
+  history backup export/import (merge never strips a budget),
+  browser-local only, never sent to a provider, never the API key,
+  setup export still excludes history and budgets, paused while
+  running, demo included with zero network.
 - **Next:** voice mode.
 - **Phase 3:** MCP option — agents connect to MCP servers (files,
   GitHub, search, media tools) with per-agent permissions, shown live.

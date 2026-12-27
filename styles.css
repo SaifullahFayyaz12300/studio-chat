@@ -201,3 +201,15 @@ input[type="color"]{height:42px;padding:4px;cursor:pointer}
 .history-progress-badge{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.04em;background:#12303f;color:var(--accent2);border:1px solid var(--accent2)}
 .history-progress-badge.history-progress-not-started{background:#23262b;color:var(--muted);border-color:var(--muted)}
 .history-progress-badge.history-progress-complete{background:#2a2f1a;color:#cfe08a;border-color:#cfe08a}
+.history-assignee-edit{display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap}
+.history-assignee-edit label{display:flex;gap:6px;align-items:center;font-size:12px}
+.history-assignee-edit input{font-size:12px;padding:4px 6px;min-width:220px}
+.history-assignee-edit button{padding:4px 10px;font-size:12px}
+.history-assignee-badge{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.04em;background:#2a1f3f;color:#c9a8f0;border:1px solid #c9a8f0}
+.history-budget-edit{display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap}
+.history-budget-edit label{display:flex;gap:6px;align-items:center;font-size:12px}
+.history-budget-edit input{font-size:12px;padding:4px 6px}
+.history-budget-edit input[data-history-budget-amount-input]{width:120px}
+.history-budget-edit input[data-history-budget-currency-input]{width:64px;text-transform:uppercase}
+.history-budget-edit button{padding:4px 10px;font-size:12px}
+.history-budget-badge{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.04em;background:#2f2a12;color:#e8d27a;border:1px solid #e8d27a}
