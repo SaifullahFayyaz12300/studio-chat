@@ -2168,18 +2168,21 @@ function filterProductionHistory(entries, query, mode, pinnedOnly, tag, sort, st
    which is also the default "pinned" sort and the cap order. Other sorts
    are honest about pins: "newest"/"oldest" are pure date order (a pinned
    favourite keeps its badge but not the top slot — pick Pinned first or
-   tick Pinned only for that), while verdict/documents/idea/deadline/progress/priority/assignee/client/location sorts break
+   tick Pinned only for that), while verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags sorts break
    ties pinned-first, then newest, so favourites still surface inside
    each group. Every sort ends in an id tie-break, so equal entries have
    one stable, repeatable order. */
 const HISTORY_SORTS = ["pinned", "newest", "oldest", "verdict", "documents", "idea",
-  "deadline", "progress", "priority", "assignee", "client", "location"];
+  "deadline", "progress", "priority", "assignee", "client", "location",
+  "budget-low", "budget-high", "status", "tags"];
 const HISTORY_SORT_LABELS = { pinned: "Pinned first", newest: "Newest first",
   oldest: "Oldest first", verdict: "Judge verdict (PASS first)",
   documents: "Most documents", idea: "Longest idea",
   deadline: "Deadline soonest", progress: "Highest progress",
   priority: "Highest priority", assignee: "Assignee A–Z",
-  client: "Client A–Z", location: "Location A–Z" };
+  client: "Client A–Z", location: "Location A–Z",
+  "budget-low": "Lowest budget", "budget-high": "Highest budget",
+  status: "Status (workflow order)", tags: "Most tags" };
 function cleanHistorySort(value){
   return HISTORY_SORTS.includes(value) ? value : "pinned";
 }
@@ -2251,6 +2254,40 @@ function compareHistoryEntriesBySort(a, b, sort){
     if (ta || tb) return ta ? -1 : 1;
     return pinnedThenNewest;
   }
+  /* Budget sorts read only the cleaned budget: amounts are compared
+     only inside the same currency (currencies group A-Z, never
+     converted or summed across, exactly like the stats totals),
+     lowest or highest first within each currency, entries with no
+     budget set last (a zero budget is a real set value and ranks
+     above unset), ties pinned-first then newest. */
+  if (wanted === "budget-low" || wanted === "budget-high") {
+    const ba = cleanProductionBudget(a.productionBudget);
+    const bb = cleanProductionBudget(b.productionBudget);
+    if (ba && bb)
+      return ba.currency.localeCompare(bb.currency)
+        || (wanted === "budget-low"
+          ? ba.amount - bb.amount : bb.amount - ba.amount)
+        || pinnedThenNewest;
+    if (ba || bb) return ba ? -1 : 1;
+    return pinnedThenNewest;
+  }
+  /* Status/tags sorts read only the cleaned fields: status follows
+     the PRODUCTION_STATUSES workflow order (idea first, shelved last)
+     with no-status entries last; most tags counts cleaned tags only
+     (duplicates and secret-looking tags already dropped), highest
+     count first and no-tag entries last. Ties pinned-first, then
+     newest, like the other grouped sorts. */
+  if (wanted === "status") {
+    const rank = (e) => {
+      const i = PRODUCTION_STATUSES.indexOf(
+        cleanProductionStatus(e.productionStatus));
+      return i === -1 ? PRODUCTION_STATUSES.length : i;
+    };
+    return rank(a) - rank(b) || pinnedThenNewest;
+  }
+  if (wanted === "tags")
+    return cleanProductionTags(b.tags).length
+      - cleanProductionTags(a.tags).length || pinnedThenNewest;
   return pinnedThenNewest; /* "pinned": the stored order */
 }
 function sortProductionHistory(entries, sort){
@@ -2319,7 +2356,7 @@ function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sor
    Only the date-ordered sorts group: "pinned" shows one Pinned
    favourites heading, then date groups for the rest; "newest"/"oldest"
    group purely by date (a pinned favourite keeps its badge inside its
-   date group). Verdict/documents/idea/deadline/progress/priority/assignee/client/location sorts stay a flat list, because
+   date group). Verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags sorts stay a flat list, because
    date headings there would repeat and mislead. Labels use the local
    calendar: Today/Yesterday, weekday + date inside the last week
    (either direction, so Oldest reads naturally too), then month + year

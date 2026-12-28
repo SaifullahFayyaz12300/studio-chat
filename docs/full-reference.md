@@ -508,12 +508,20 @@ document window line by line where the provider supports streaming.
   **Highest progress** (unset last; 0% ranks above unset) or
   **Highest priority** (urgent first, unset last), **Assignee A–Z**,
   **Client A–Z** or **Location A–Z** (unset last in each, cleaned
-  fields only). Sorting combines with search, Demo/Live,
+  fields only), **Lowest budget** or **Highest budget** (no budget
+  last, a zero budget ranks above unset; amounts are compared only
+  within the same currency — currencies group A–Z and are never
+  converted, exactly like the per-currency summary totals),
+  **Status (workflow order)** (idea → in progress → ready to shoot →
+  shooting → editing → done → shelved, no status last, cleaned status
+  only) or **Most tags** (cleaned-tag count, highest first, entries
+  with no tags last).
+  Sorting combines with search, Demo/Live,
   Pinned-only, tag, status, priority, deadline, progress, assignee,
   budget, location and client (filters pick the set, sort orders it).
   Newest/Oldest are pure date order — a pinned favourite keeps its
   PINNED badge but not the top slot, so use Pinned first or Pinned only
-  to keep favourites on top — while verdict/documents/idea/deadline/progress/priority/assignee/client/location sorts keep
+  to keep favourites on top — while verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags sorts keep
   pinned productions ahead inside each group, then newest. Sorting is
   view-only: the sort choice lives only in the dropdown and is never
   stored in history, the history backup or the setup export (never a
@@ -727,7 +735,8 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   default/stored order, Newest, Oldest, Judge verdict PASS→FAIL→not
   recorded, Most documents, Longest idea, Deadline soonest,
   Highest progress, Highest priority, Assignee A–Z, Client A–Z,
-  Location A–Z) combining with word search +
+  Location A–Z, Lowest budget, Highest budget, Status (workflow
+  order), Most tags) combining with word search +
   Demo/Live + Pinned only + tag filters; Newest/Oldest are pure date
   order (pinned badge kept, top slot not), other sorts keep pinned
   ahead inside each group then newest, deterministic tie-breaks;
