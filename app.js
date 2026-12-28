@@ -2168,17 +2168,18 @@ function filterProductionHistory(entries, query, mode, pinnedOnly, tag, sort, st
    which is also the default "pinned" sort and the cap order. Other sorts
    are honest about pins: "newest"/"oldest" are pure date order (a pinned
    favourite keeps its badge but not the top slot — pick Pinned first or
-   tick Pinned only for that), while verdict/documents/idea/deadline/progress/priority sorts break
+   tick Pinned only for that), while verdict/documents/idea/deadline/progress/priority/assignee/client/location sorts break
    ties pinned-first, then newest, so favourites still surface inside
    each group. Every sort ends in an id tie-break, so equal entries have
    one stable, repeatable order. */
 const HISTORY_SORTS = ["pinned", "newest", "oldest", "verdict", "documents", "idea",
-  "deadline", "progress", "priority"];
+  "deadline", "progress", "priority", "assignee", "client", "location"];
 const HISTORY_SORT_LABELS = { pinned: "Pinned first", newest: "Newest first",
   oldest: "Oldest first", verdict: "Judge verdict (PASS first)",
   documents: "Most documents", idea: "Longest idea",
   deadline: "Deadline soonest", progress: "Highest progress",
-  priority: "Highest priority" };
+  priority: "Highest priority", assignee: "Assignee A–Z",
+  client: "Client A–Z", location: "Location A–Z" };
 function cleanHistorySort(value){
   return HISTORY_SORTS.includes(value) ? value : "pinned";
 }
@@ -2234,6 +2235,21 @@ function compareHistoryEntriesBySort(a, b, sort){
       return i === -1 ? PRODUCTION_PRIORITIES.length : PRODUCTION_PRIORITIES.length - 1 - i;
     };
     return rank(a) - rank(b) || pinnedThenNewest;
+  }
+  /* Assignee/client/location sorts read only the cleaned text fields:
+     A-Z case-insensitively, entries with the field unset last, ties
+     pinned-first then newest like the other grouped sorts. */
+  const textSorts = { assignee: [cleanProductionAssignee, "productionAssignee"],
+    client: [cleanProductionClient, "productionClient"],
+    location: [cleanProductionLocation, "productionLocation"] };
+  if (textSorts[wanted]) {
+    const [clean, field] = textSorts[wanted];
+    const ta = clean(a[field]), tb = clean(b[field]);
+    if (ta && tb)
+      return ta.localeCompare(tb, undefined, { sensitivity: "base" })
+        || pinnedThenNewest;
+    if (ta || tb) return ta ? -1 : 1;
+    return pinnedThenNewest;
   }
   return pinnedThenNewest; /* "pinned": the stored order */
 }
@@ -2303,7 +2319,7 @@ function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sor
    Only the date-ordered sorts group: "pinned" shows one Pinned
    favourites heading, then date groups for the rest; "newest"/"oldest"
    group purely by date (a pinned favourite keeps its badge inside its
-   date group). Verdict/documents/idea/deadline/progress/priority sorts stay a flat list, because
+   date group). Verdict/documents/idea/deadline/progress/priority/assignee/client/location sorts stay a flat list, because
    date headings there would repeat and mislead. Labels use the local
    calendar: Today/Yesterday, weekday + date inside the last week
    (either direction, so Oldest reads naturally too), then month + year
