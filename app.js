@@ -2168,14 +2168,17 @@ function filterProductionHistory(entries, query, mode, pinnedOnly, tag, sort, st
    which is also the default "pinned" sort and the cap order. Other sorts
    are honest about pins: "newest"/"oldest" are pure date order (a pinned
    favourite keeps its badge but not the top slot — pick Pinned first or
-   tick Pinned only for that), while verdict/documents/idea sorts break
+   tick Pinned only for that), while verdict/documents/idea/deadline/progress/priority sorts break
    ties pinned-first, then newest, so favourites still surface inside
    each group. Every sort ends in an id tie-break, so equal entries have
    one stable, repeatable order. */
-const HISTORY_SORTS = ["pinned", "newest", "oldest", "verdict", "documents", "idea"];
+const HISTORY_SORTS = ["pinned", "newest", "oldest", "verdict", "documents", "idea",
+  "deadline", "progress", "priority"];
 const HISTORY_SORT_LABELS = { pinned: "Pinned first", newest: "Newest first",
   oldest: "Oldest first", verdict: "Judge verdict (PASS first)",
-  documents: "Most documents", idea: "Longest idea" };
+  documents: "Most documents", idea: "Longest idea",
+  deadline: "Deadline soonest", progress: "Highest progress",
+  priority: "Highest priority" };
 function cleanHistorySort(value){
   return HISTORY_SORTS.includes(value) ? value : "pinned";
 }
@@ -2205,6 +2208,33 @@ function compareHistoryEntriesBySort(a, b, sort){
     return b.documents.length - a.documents.length || pinnedThenNewest;
   if (wanted === "idea")
     return b.idea.length - a.idea.length || pinnedThenNewest;
+  /* Deadline/progress/priority sorts read only the cleaned fields:
+     soonest deadline first with no-deadline entries last, highest
+     progress first with unset last (0% is a real set value and ranks
+     above unset), urgent priority first with unset last. Ties fall
+     back to pinned-first, then newest, like the other grouped sorts. */
+  if (wanted === "deadline") {
+    const da = cleanProductionDueDate(a.productionDueDate);
+    const db = cleanProductionDueDate(b.productionDueDate);
+    if (da && db) return da.localeCompare(db) || pinnedThenNewest;
+    if (da || db) return da ? -1 : 1;
+    return pinnedThenNewest;
+  }
+  if (wanted === "progress") {
+    const pa = cleanProductionProgress(a.productionProgress);
+    const pb = cleanProductionProgress(b.productionProgress);
+    if (pa !== "" && pb !== "") return pb - pa || pinnedThenNewest;
+    if (pa !== "" || pb !== "") return pa !== "" ? -1 : 1;
+    return pinnedThenNewest;
+  }
+  if (wanted === "priority") {
+    const rank = (e) => {
+      const i = PRODUCTION_PRIORITIES.indexOf(
+        cleanProductionPriority(e.productionPriority));
+      return i === -1 ? PRODUCTION_PRIORITIES.length : PRODUCTION_PRIORITIES.length - 1 - i;
+    };
+    return rank(a) - rank(b) || pinnedThenNewest;
+  }
   return pinnedThenNewest; /* "pinned": the stored order */
 }
 function sortProductionHistory(entries, sort){
@@ -2273,7 +2303,7 @@ function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sor
    Only the date-ordered sorts group: "pinned" shows one Pinned
    favourites heading, then date groups for the rest; "newest"/"oldest"
    group purely by date (a pinned favourite keeps its badge inside its
-   date group). Verdict/documents/idea sorts stay a flat list, because
+   date group). Verdict/documents/idea/deadline/progress/priority sorts stay a flat list, because
    date headings there would repeat and mislead. Labels use the local
    calendar: Today/Yesterday, weekday + date inside the last week
    (either direction, so Oldest reads naturally too), then month + year

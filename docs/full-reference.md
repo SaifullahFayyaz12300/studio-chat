@@ -504,12 +504,14 @@ document window line by line where the provider supports streaming.
   **Sort history** reorders what is shown: **Pinned first** (the stored
   order, the default), **Newest first**, **Oldest first**, **Judge
   verdict** (PASS, then FAIL, then not recorded), **Most documents** or
-  **Longest idea**. Sorting combines with search, Demo/Live,
+  **Longest idea**, **Deadline soonest** (no deadline last),
+  **Highest progress** (unset last; 0% ranks above unset) or
+  **Highest priority** (urgent first, unset last). Sorting combines with search, Demo/Live,
   Pinned-only, tag, status, priority, deadline, progress, assignee,
   budget and location (filters pick the set, sort orders it).
   Newest/Oldest are pure date order — a pinned favourite keeps its
   PINNED badge but not the top slot, so use Pinned first or Pinned only
-  to keep favourites on top — while verdict/documents/idea sorts keep
+  to keep favourites on top — while verdict/documents/idea/deadline/progress/priority sorts keep
   pinned productions ahead inside each group, then newest. Sorting is
   view-only: the sort choice lives only in the dropdown and is never
   stored in history, the history backup or the setup export (never a
@@ -721,7 +723,8 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   network.
 - **Done:** production history sorting — Sort dropdown (Pinned first
   default/stored order, Newest, Oldest, Judge verdict PASS→FAIL→not
-  recorded, Most documents, Longest idea) combining with word search +
+  recorded, Most documents, Longest idea, Deadline soonest,
+  Highest progress, Highest priority) combining with word search +
   Demo/Live + Pinned only + tag filters; Newest/Oldest are pure date
   order (pinned badge kept, top slot not), other sorts keep pinned
   ahead inside each group then newest, deterministic tie-breaks;
