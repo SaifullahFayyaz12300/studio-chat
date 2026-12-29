@@ -1798,14 +1798,14 @@ function historyClientOptions(entries){
 }
 function summarizeHistoryEntry(rawEntry){
   const entry = cleanHistoryEntry(rawEntry);
-  if (!entry) return { documentCount: 0, agents: [], titles: [], totalChars: 0, totalWords: 0,
+  if (!entry) return { documentCount: 0, agents: [], titles: [], totalChars: 0, totalWords: 0, totalSentences: 0,
     starsAwarded: 0, ratedDocuments: 0, verdict: null, mode: "demo", providerLabel: "",
     pinned: false, tags: [], customTitle: "", privateNote: "",
     productionStatus: "", productionPriority: "", productionDueDate: "", productionProgress: "",
     productionAssignee: "", productionBudget: "", productionLocation: "", productionClient: "",
     displayTitle: "(no idea text)" };
   const agents = [], titles = [];
-  let totalChars = 0, totalWords = 0, starsAwarded = 0, ratedDocuments = 0;
+  let totalChars = 0, totalWords = 0, totalSentences = 0, starsAwarded = 0, ratedDocuments = 0;
   entry.documents.forEach(d => {
     if (!agents.includes(d.agent)) agents.push(d.agent);
     titles.push(d.title);
@@ -1815,9 +1815,25 @@ function summarizeHistoryEntry(rawEntry){
        attached to a token (or standing alone as its own token) still
        counts as that one token, and empty text counts zero. */
     totalWords += d.text.split(/\s+/).filter(Boolean).length;
+    /* A sentence is a segment of the cleaned document text that
+       contains a letter or digit and ends with a terminator run (one
+       or more of . ! ? …, so "...", "!!" and "?! " each end one
+       sentence, never several), optionally followed by closing quotes
+       or brackets, where the run is followed by whitespace or the end
+       of the text. A final fragment with a letter or digit but no
+       terminator still counts as one sentence; empty or
+       punctuation-only text counts zero. A decimal point between
+       digits (3.14) is never a terminator, and neither is a
+       terminator run glued to the next word (hello.world is one
+       fragment); abbreviations are not special-cased beyond that, so
+       "e.g. this" is two segments. Semicolons/colons/commas do not
+       end sentences. */
+    totalSentences += d.text
+      .split(/[.!?…]+["'”’)\]}]*(?=\s|$)/u)
+      .filter(part => /[\p{L}\p{N}]/u.test(part)).length;
     if (d.stars) { starsAwarded += d.stars; ratedDocuments += 1; }
   });
-  return { documentCount: entry.documents.length, agents, titles, totalChars, totalWords,
+  return { documentCount: entry.documents.length, agents, titles, totalChars, totalWords, totalSentences,
     starsAwarded, ratedDocuments, verdict: entry.verdict,
     mode: entry.mode, providerLabel: entry.providerLabel, pinned: entry.pinned,
     tags: entry.tags, customTitle: entry.customTitle, privateNote: entry.privateNote,
@@ -2173,7 +2189,7 @@ function filterProductionHistory(entries, query, mode, pinnedOnly, tag, sort, st
    which is also the default "pinned" sort and the cap order. Other sorts
    are honest about pins: "newest"/"oldest" are pure date order (a pinned
    favourite keeps its badge but not the top slot — pick Pinned first or
-   tick Pinned only for that), while verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags/characters/words sorts break
+   tick Pinned only for that), while verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags/characters/words/sentences sorts break
    ties pinned-first, then newest, so favourites still surface inside
    each group. Every sort ends in an id tie-break, so equal entries have
    one stable, repeatable order. */
@@ -2181,7 +2197,8 @@ const HISTORY_SORTS = ["pinned", "newest", "oldest", "verdict", "documents", "id
   "deadline", "progress", "priority", "assignee", "client", "location",
   "budget-low", "budget-high", "status", "tags",
   "characters-most", "characters-fewest",
-  "words-most", "words-fewest"];
+  "words-most", "words-fewest",
+  "sentences-most", "sentences-fewest"];
 const HISTORY_SORT_LABELS = { pinned: "Pinned first", newest: "Newest first",
   oldest: "Oldest first", verdict: "Judge verdict (PASS first)",
   documents: "Most documents", idea: "Longest idea",
@@ -2192,7 +2209,9 @@ const HISTORY_SORT_LABELS = { pinned: "Pinned first", newest: "Newest first",
   status: "Status (workflow order)", tags: "Most tags",
   "characters-most": "Most characters",
   "characters-fewest": "Fewest characters",
-  "words-most": "Most words", "words-fewest": "Fewest words" };
+  "words-most": "Most words", "words-fewest": "Fewest words",
+  "sentences-most": "Most sentences",
+  "sentences-fewest": "Fewest sentences" };
 function cleanHistorySort(value){
   return HISTORY_SORTS.includes(value) ? value : "pinned";
 }
@@ -2326,6 +2345,20 @@ function compareHistoryEntriesBySort(a, b, sort){
     return (wanted === "words-most" ? wb - wa : wa - wb)
       || pinnedThenNewest;
   }
+  /* Sentence sorts count sentences across the cleaned documents only
+     (summarizeHistoryEntry totalSentences, definition there) — chat/
+     conversation, idea, titles and agent names are not counted, and
+     secret-looking extra fields are already dropped by cleaning, so
+     no key can ride in. Every entry has a real count, so zero needs
+     no unset bucket: it ranks last for most sentences and first for
+     fewest, plain numeric order both ways. Ties pinned-first, then
+     newest. */
+  if (wanted === "sentences-most" || wanted === "sentences-fewest") {
+    const sa = summarizeHistoryEntry(a).totalSentences;
+    const sb = summarizeHistoryEntry(b).totalSentences;
+    return (wanted === "sentences-most" ? sb - sa : sa - sb)
+      || pinnedThenNewest;
+  }
   return pinnedThenNewest; /* "pinned": the stored order */
 }
 function sortProductionHistory(entries, sort){
@@ -2394,7 +2427,7 @@ function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sor
    Only the date-ordered sorts group: "pinned" shows one Pinned
    favourites heading, then date groups for the rest; "newest"/"oldest"
    group purely by date (a pinned favourite keeps its badge inside its
-   date group). Verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags/characters/words sorts stay a flat list, because
+   date group). Verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags/characters/words/sentences sorts stay a flat list, because
    date headings there would repeat and mislead. Labels use the local
    calendar: Today/Yesterday, weekday + date inside the last week
    (either direction, so Oldest reads naturally too), then month + year
