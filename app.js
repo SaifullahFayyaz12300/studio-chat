@@ -1798,21 +1798,26 @@ function historyClientOptions(entries){
 }
 function summarizeHistoryEntry(rawEntry){
   const entry = cleanHistoryEntry(rawEntry);
-  if (!entry) return { documentCount: 0, agents: [], titles: [], totalChars: 0,
+  if (!entry) return { documentCount: 0, agents: [], titles: [], totalChars: 0, totalWords: 0,
     starsAwarded: 0, ratedDocuments: 0, verdict: null, mode: "demo", providerLabel: "",
     pinned: false, tags: [], customTitle: "", privateNote: "",
     productionStatus: "", productionPriority: "", productionDueDate: "", productionProgress: "",
     productionAssignee: "", productionBudget: "", productionLocation: "", productionClient: "",
     displayTitle: "(no idea text)" };
   const agents = [], titles = [];
-  let totalChars = 0, starsAwarded = 0, ratedDocuments = 0;
+  let totalChars = 0, totalWords = 0, starsAwarded = 0, ratedDocuments = 0;
   entry.documents.forEach(d => {
     if (!agents.includes(d.agent)) agents.push(d.agent);
     titles.push(d.title);
     totalChars += d.text.length;
+    /* A word is one whitespace-separated token in the cleaned document
+       text: runs of spaces/tabs/newlines are one separator, punctuation
+       attached to a token (or standing alone as its own token) still
+       counts as that one token, and empty text counts zero. */
+    totalWords += d.text.split(/\s+/).filter(Boolean).length;
     if (d.stars) { starsAwarded += d.stars; ratedDocuments += 1; }
   });
-  return { documentCount: entry.documents.length, agents, titles, totalChars,
+  return { documentCount: entry.documents.length, agents, titles, totalChars, totalWords,
     starsAwarded, ratedDocuments, verdict: entry.verdict,
     mode: entry.mode, providerLabel: entry.providerLabel, pinned: entry.pinned,
     tags: entry.tags, customTitle: entry.customTitle, privateNote: entry.privateNote,
@@ -2168,13 +2173,15 @@ function filterProductionHistory(entries, query, mode, pinnedOnly, tag, sort, st
    which is also the default "pinned" sort and the cap order. Other sorts
    are honest about pins: "newest"/"oldest" are pure date order (a pinned
    favourite keeps its badge but not the top slot — pick Pinned first or
-   tick Pinned only for that), while verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags sorts break
+   tick Pinned only for that), while verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags/characters/words sorts break
    ties pinned-first, then newest, so favourites still surface inside
    each group. Every sort ends in an id tie-break, so equal entries have
    one stable, repeatable order. */
 const HISTORY_SORTS = ["pinned", "newest", "oldest", "verdict", "documents", "idea",
   "deadline", "progress", "priority", "assignee", "client", "location",
-  "budget-low", "budget-high", "status", "tags"];
+  "budget-low", "budget-high", "status", "tags",
+  "characters-most", "characters-fewest",
+  "words-most", "words-fewest"];
 const HISTORY_SORT_LABELS = { pinned: "Pinned first", newest: "Newest first",
   oldest: "Oldest first", verdict: "Judge verdict (PASS first)",
   documents: "Most documents", idea: "Longest idea",
@@ -2182,7 +2189,10 @@ const HISTORY_SORT_LABELS = { pinned: "Pinned first", newest: "Newest first",
   priority: "Highest priority", assignee: "Assignee A–Z",
   client: "Client A–Z", location: "Location A–Z",
   "budget-low": "Lowest budget", "budget-high": "Highest budget",
-  status: "Status (workflow order)", tags: "Most tags" };
+  status: "Status (workflow order)", tags: "Most tags",
+  "characters-most": "Most characters",
+  "characters-fewest": "Fewest characters",
+  "words-most": "Most words", "words-fewest": "Fewest words" };
 function cleanHistorySort(value){
   return HISTORY_SORTS.includes(value) ? value : "pinned";
 }
@@ -2288,6 +2298,34 @@ function compareHistoryEntriesBySort(a, b, sort){
   if (wanted === "tags")
     return cleanProductionTags(b.tags).length
       - cleanProductionTags(a.tags).length || pinnedThenNewest;
+  /* Character sorts count exactly what Compare counts
+     (summarizeHistoryEntry totalChars): the summed text length of the
+     cleaned documents only — chat/conversation, idea, titles and
+     agent names are not counted, and secret-looking extra fields are
+     already dropped by cleaning, so no key can ride in. Every entry
+     has a real count, so zero needs no unset bucket: it ranks last
+     for most characters and first for fewest, plain numeric order
+     both ways. Ties pinned-first, then newest. */
+  if (wanted === "characters-most" || wanted === "characters-fewest") {
+    const ca = summarizeHistoryEntry(a).totalChars;
+    const cb = summarizeHistoryEntry(b).totalChars;
+    return (wanted === "characters-most" ? cb - ca : ca - cb)
+      || pinnedThenNewest;
+  }
+  /* Word sorts count whitespace-separated tokens across the cleaned
+     documents only (summarizeHistoryEntry totalWords) — chat/
+     conversation, idea, titles and agent names are not counted, and
+     secret-looking extra fields are already dropped by cleaning, so
+     no key can ride in. Every entry has a real count, so zero needs
+     no unset bucket: it ranks last for most words and first for
+     fewest, plain numeric order both ways. Ties pinned-first, then
+     newest. */
+  if (wanted === "words-most" || wanted === "words-fewest") {
+    const wa = summarizeHistoryEntry(a).totalWords;
+    const wb = summarizeHistoryEntry(b).totalWords;
+    return (wanted === "words-most" ? wb - wa : wa - wb)
+      || pinnedThenNewest;
+  }
   return pinnedThenNewest; /* "pinned": the stored order */
 }
 function sortProductionHistory(entries, sort){
@@ -2356,7 +2394,7 @@ function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sor
    Only the date-ordered sorts group: "pinned" shows one Pinned
    favourites heading, then date groups for the rest; "newest"/"oldest"
    group purely by date (a pinned favourite keeps its badge inside its
-   date group). Verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags sorts stay a flat list, because
+   date group). Verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags/characters/words sorts stay a flat list, because
    date headings there would repeat and mislead. Labels use the local
    calendar: Today/Yesterday, weekday + date inside the last week
    (either direction, so Oldest reads naturally too), then month + year

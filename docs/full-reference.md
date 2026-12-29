@@ -514,14 +514,29 @@ document window line by line where the provider supports streaming.
   converted, exactly like the per-currency summary totals),
   **Status (workflow order)** (idea → in progress → ready to shoot →
   shooting → editing → done → shelved, no status last, cleaned status
-  only) or **Most tags** (cleaned-tag count, highest first, entries
-  with no tags last).
+  only), **Most tags** (cleaned-tag count, highest first, entries
+  with no tags last), **Most characters** or **Fewest characters**
+  (total characters across the cleaned documents only — exactly the
+  character count Compare shows; chat/conversation, idea, titles and
+  agent names are not counted, and secret-looking extra fields are
+  dropped by cleaning as everywhere else. Every production has a real
+  count, so zero-character productions rank last for Most and first
+  for Fewest, plain numeric order both ways), **Most words** or
+  **Fewest words** (total words across the cleaned documents only, a
+  word being one whitespace-separated token in the cleaned document
+  text — runs of whitespace are one separator, and punctuation
+  attached to a token, or standing alone as its own token, counts as
+  that one word; chat/conversation, idea, titles and agent names are
+  not counted, and secret-looking extra fields are dropped by
+  cleaning as everywhere else. Every production has a real count, so
+  zero-word productions rank last for Most and first for Fewest,
+  plain numeric order both ways).
   Sorting combines with search, Demo/Live,
   Pinned-only, tag, status, priority, deadline, progress, assignee,
   budget, location and client (filters pick the set, sort orders it).
   Newest/Oldest are pure date order — a pinned favourite keeps its
   PINNED badge but not the top slot, so use Pinned first or Pinned only
-  to keep favourites on top — while verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags sorts keep
+  to keep favourites on top — while verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags/characters/words sorts keep
   pinned productions ahead inside each group, then newest. Sorting is
   view-only: the sort choice lives only in the dropdown and is never
   stored in history, the history backup or the setup export (never a
@@ -736,7 +751,8 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   recorded, Most documents, Longest idea, Deadline soonest,
   Highest progress, Highest priority, Assignee A–Z, Client A–Z,
   Location A–Z, Lowest budget, Highest budget, Status (workflow
-  order), Most tags) combining with word search +
+  order), Most tags, Most characters, Fewest characters, Most words, Fewest words) combining
+  with word search +
   Demo/Live + Pinned only + tag filters; Newest/Oldest are pure date
   order (pinned badge kept, top slot not), other sorts keep pinned
   ahead inside each group then newest, deterministic tie-breaks;
