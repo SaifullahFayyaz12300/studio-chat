@@ -548,13 +548,27 @@ document window line by line where the provider supports streaming.
   counted, and secret-looking extra fields are dropped by cleaning
   as everywhere else. Every production has a real count, so
   zero-sentence productions rank last for Most and first for
+  Fewest, plain numeric order both ways), **Most paragraphs** or
+  **Fewest paragraphs** (total paragraphs across the cleaned
+  documents only, a paragraph being a block of the cleaned document
+  text separated from the next block by one or more blank lines — a
+  line holding only spaces or tabs counts as blank, CRLF line
+  endings work the same, and a single newline never starts a new
+  paragraph. A block counts only when it contains a letter or
+  digit, so empty, whitespace-only or punctuation-only blocks (a
+  lone `***` divider, say) count zero, and each document is counted
+  on its own so paragraphs never merge across documents.
+  Chat/conversation, idea, titles and agent names are not counted,
+  and secret-looking extra fields are dropped by cleaning as
+  everywhere else. Every production has a real count, so
+  zero-paragraph productions rank last for Most and first for
   Fewest, plain numeric order both ways).
   Sorting combines with search, Demo/Live,
   Pinned-only, tag, status, priority, deadline, progress, assignee,
   budget, location and client (filters pick the set, sort orders it).
   Newest/Oldest are pure date order — a pinned favourite keeps its
   PINNED badge but not the top slot, so use Pinned first or Pinned only
-  to keep favourites on top — while verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags/characters/words/sentences sorts keep
+  to keep favourites on top — while verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags/characters/words/sentences/paragraphs sorts keep
   pinned productions ahead inside each group, then newest. Sorting is
   view-only: the sort choice lives only in the dropdown and is never
   stored in history, the history backup or the setup export (never a
@@ -769,7 +783,7 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   recorded, Most documents, Longest idea, Deadline soonest,
   Highest progress, Highest priority, Assignee A–Z, Client A–Z,
   Location A–Z, Lowest budget, Highest budget, Status (workflow
-  order), Most tags, Most characters, Fewest characters, Most words, Fewest words, Most sentences, Fewest sentences) combining
+  order), Most tags, Most characters, Fewest characters, Most words, Fewest words, Most sentences, Fewest sentences, Most paragraphs, Fewest paragraphs) combining
   with word search +
   Demo/Live + Pinned only + tag filters; Newest/Oldest are pure date
   order (pinned badge kept, top slot not), other sorts keep pinned
