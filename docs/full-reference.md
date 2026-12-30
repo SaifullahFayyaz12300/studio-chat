@@ -589,13 +589,30 @@ document window line by line where the provider supports streaming.
   names are not counted, and secret-looking extra fields are
   dropped by cleaning as everywhere else. Every production has a
   real count, so zero-heading productions rank last for Most and
-  first for Fewest, plain numeric order both ways).
+  first for Fewest, plain numeric order both ways), **Most list
+  items** or **Fewest list items** (total list items across the
+  cleaned documents only, a list item being a line of the cleaned
+  document text whose trimmed text starts with a bullet marker
+  (`-`, `*` or `+`) or a numbered marker (digits then `.` or `)`,
+  like `1.` or `2)`), followed by whitespace, with a letter or
+  digit somewhere after the marker: a checkbox item (`- [ ] text`)
+  is one item, counted once, while horizontal rules (`---`,
+  `***`, `- - -`), emphasis-only lines (`**bold**`, `*italic*`),
+  a lone marker (`-`, `*`, `+`, `1.`) and markers with only
+  punctuation after them never count. Line endings are normalized
+  as for lines, and each document is counted on its own so list
+  items never merge across documents. Chat/conversation, idea,
+  titles and agent names are not counted, and secret-looking extra
+  fields are dropped by cleaning as everywhere else. Every
+  production has a real count, so zero-list-item productions rank
+  last for Most and first for Fewest, plain numeric order both
+  ways).
   Sorting combines with search, Demo/Live,
   Pinned-only, tag, status, priority, deadline, progress, assignee,
   budget, location and client (filters pick the set, sort orders it).
   Newest/Oldest are pure date order — a pinned favourite keeps its
   PINNED badge but not the top slot, so use Pinned first or Pinned only
-  to keep favourites on top — while verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags/characters/words/sentences/paragraphs/lines/headings sorts keep
+  to keep favourites on top — while verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags/characters/words/sentences/paragraphs/lines/headings/list-items sorts keep
   pinned productions ahead inside each group, then newest. Sorting is
   view-only: the sort choice lives only in the dropdown and is never
   stored in history, the history backup or the setup export (never a
@@ -810,7 +827,7 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   recorded, Most documents, Longest idea, Deadline soonest,
   Highest progress, Highest priority, Assignee A–Z, Client A–Z,
   Location A–Z, Lowest budget, Highest budget, Status (workflow
-  order), Most tags, Most characters, Fewest characters, Most words, Fewest words, Most sentences, Fewest sentences, Most paragraphs, Fewest paragraphs, Most lines, Fewest lines, Most headings, Fewest headings) combining
+  order), Most tags, Most characters, Fewest characters, Most words, Fewest words, Most sentences, Fewest sentences, Most paragraphs, Fewest paragraphs, Most lines, Fewest lines, Most headings, Fewest headings, Most list items, Fewest list items) combining
   with word search +
   Demo/Live + Pinned only + tag filters; Newest/Oldest are pure date
   order (pinned badge kept, top slot not), other sorts keep pinned

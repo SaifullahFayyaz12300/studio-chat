@@ -1798,14 +1798,14 @@ function historyClientOptions(entries){
 }
 function summarizeHistoryEntry(rawEntry){
   const entry = cleanHistoryEntry(rawEntry);
-  if (!entry) return { documentCount: 0, agents: [], titles: [], totalChars: 0, totalWords: 0, totalSentences: 0, totalParagraphs: 0, totalLines: 0, totalHeadings: 0,
+  if (!entry) return { documentCount: 0, agents: [], titles: [], totalChars: 0, totalWords: 0, totalSentences: 0, totalParagraphs: 0, totalLines: 0, totalHeadings: 0, totalListItems: 0,
     starsAwarded: 0, ratedDocuments: 0, verdict: null, mode: "demo", providerLabel: "",
     pinned: false, tags: [], customTitle: "", privateNote: "",
     productionStatus: "", productionPriority: "", productionDueDate: "", productionProgress: "",
     productionAssignee: "", productionBudget: "", productionLocation: "", productionClient: "",
     displayTitle: "(no idea text)" };
   const agents = [], titles = [];
-  let totalChars = 0, totalWords = 0, totalSentences = 0, totalParagraphs = 0, totalLines = 0, totalHeadings = 0, starsAwarded = 0, ratedDocuments = 0;
+  let totalChars = 0, totalWords = 0, totalSentences = 0, totalParagraphs = 0, totalLines = 0, totalHeadings = 0, totalListItems = 0, starsAwarded = 0, ratedDocuments = 0;
   entry.documents.forEach(d => {
     if (!agents.includes(d.agent)) agents.push(d.agent);
     titles.push(d.title);
@@ -1867,9 +1867,23 @@ function summarizeHistoryEntry(rawEntry){
       .replace(/\r\n?/g, "\n")
       .split("\n")
       .filter(part => /^#{1,6}\s[\s\S]*[\p{L}\p{N}]/u.test(part.trim())).length;
+    /* A list item is a line of the cleaned document text whose trimmed
+       text starts with a bullet marker ("-", "*" or "+") or a numbered
+       marker (digits then "." or ")", like "1." or "2)"), followed by
+       whitespace, with a letter or digit somewhere after the marker:
+       a checkbox item ("- [ ] text") is one item, counted once, while
+       horizontal rules ("---", "***", "- - -"), emphasis-only lines
+       ("**bold**", "*italic*"), a lone marker ("-", "*", "+", "1.")
+       and markers with only punctuation after them never count. Line
+       endings are normalized as for lines above, and each document is
+       counted on its own, so list items never merge across documents. */
+    totalListItems += d.text
+      .replace(/\r\n?/g, "\n")
+      .split("\n")
+      .filter(part => /^(?:[-*+]|\d+[.)])\s[\s\S]*[\p{L}\p{N}]/u.test(part.trim())).length;
     if (d.stars) { starsAwarded += d.stars; ratedDocuments += 1; }
   });
-  return { documentCount: entry.documents.length, agents, titles, totalChars, totalWords, totalSentences, totalParagraphs, totalLines, totalHeadings,
+  return { documentCount: entry.documents.length, agents, titles, totalChars, totalWords, totalSentences, totalParagraphs, totalLines, totalHeadings, totalListItems,
     starsAwarded, ratedDocuments, verdict: entry.verdict,
     mode: entry.mode, providerLabel: entry.providerLabel, pinned: entry.pinned,
     tags: entry.tags, customTitle: entry.customTitle, privateNote: entry.privateNote,
@@ -2225,7 +2239,7 @@ function filterProductionHistory(entries, query, mode, pinnedOnly, tag, sort, st
    which is also the default "pinned" sort and the cap order. Other sorts
    are honest about pins: "newest"/"oldest" are pure date order (a pinned
    favourite keeps its badge but not the top slot — pick Pinned first or
-   tick Pinned only for that), while verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags/characters/words/sentences/paragraphs/lines/headings sorts break
+   tick Pinned only for that), while verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags/characters/words/sentences/paragraphs/lines/headings/list-items sorts break
    ties pinned-first, then newest, so favourites still surface inside
    each group. Every sort ends in an id tie-break, so equal entries have
    one stable, repeatable order. */
@@ -2237,7 +2251,8 @@ const HISTORY_SORTS = ["pinned", "newest", "oldest", "verdict", "documents", "id
   "sentences-most", "sentences-fewest",
   "paragraphs-most", "paragraphs-fewest",
   "lines-most", "lines-fewest",
-  "headings-most", "headings-fewest"];
+  "headings-most", "headings-fewest",
+  "list-items-most", "list-items-fewest"];
 const HISTORY_SORT_LABELS = { pinned: "Pinned first", newest: "Newest first",
   oldest: "Oldest first", verdict: "Judge verdict (PASS first)",
   documents: "Most documents", idea: "Longest idea",
@@ -2255,7 +2270,9 @@ const HISTORY_SORT_LABELS = { pinned: "Pinned first", newest: "Newest first",
   "paragraphs-fewest": "Fewest paragraphs",
   "lines-most": "Most lines", "lines-fewest": "Fewest lines",
   "headings-most": "Most headings",
-  "headings-fewest": "Fewest headings" };
+  "headings-fewest": "Fewest headings",
+  "list-items-most": "Most list items",
+  "list-items-fewest": "Fewest list items" };
 function cleanHistorySort(value){
   return HISTORY_SORTS.includes(value) ? value : "pinned";
 }
@@ -2445,6 +2462,20 @@ function compareHistoryEntriesBySort(a, b, sort){
     return (wanted === "headings-most" ? hb - ha : ha - hb)
       || pinnedThenNewest;
   }
+  /* List-item sorts count list items across the cleaned documents
+     only (summarizeHistoryEntry totalListItems, definition there) —
+     chat/conversation, idea, titles and agent names are not counted,
+     and secret-looking extra fields are already dropped by cleaning,
+     so no key can ride in. Every entry has a real count, so zero
+     needs no unset bucket: it ranks last for most list items and
+     first for fewest, plain numeric order both ways. Ties
+     pinned-first, then newest. */
+  if (wanted === "list-items-most" || wanted === "list-items-fewest") {
+    const la = summarizeHistoryEntry(a).totalListItems;
+    const lb = summarizeHistoryEntry(b).totalListItems;
+    return (wanted === "list-items-most" ? lb - la : la - lb)
+      || pinnedThenNewest;
+  }
   return pinnedThenNewest; /* "pinned": the stored order */
 }
 function sortProductionHistory(entries, sort){
@@ -2513,7 +2544,7 @@ function historyFilterStatusText(total, shown, query, mode, pinnedOnly, tag, sor
    Only the date-ordered sorts group: "pinned" shows one Pinned
    favourites heading, then date groups for the rest; "newest"/"oldest"
    group purely by date (a pinned favourite keeps its badge inside its
-   date group). Verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags/characters/words/sentences/paragraphs/lines/headings sorts stay a flat list, because
+   date group). Verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags/characters/words/sentences/paragraphs/lines/headings/list-items sorts stay a flat list, because
    date headings there would repeat and mislead. Labels use the local
    calendar: Today/Yesterday, weekday + date inside the last week
    (either direction, so Oldest reads naturally too), then month + year
