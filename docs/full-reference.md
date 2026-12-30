@@ -562,13 +562,40 @@ document window line by line where the provider supports streaming.
   and secret-looking extra fields are dropped by cleaning as
   everywhere else. Every production has a real count, so
   zero-paragraph productions rank last for Most and first for
-  Fewest, plain numeric order both ways).
+  Fewest, plain numeric order both ways), **Most lines** or
+  **Fewest lines** (total lines across the cleaned documents only,
+  a line being one row of the cleaned document text: CRLF and lone
+  CR line endings are normalized to LF, then the text is split on
+  LF, so a trailing newline never adds an extra empty line.
+  Consistent with the paragraph definition, a line counts only
+  when it contains a letter or digit, so empty, whitespace-only or
+  punctuation-only lines (a lone `***` divider, say) count zero,
+  an empty document counts zero, and each document is counted on
+  its own so lines never merge across documents.
+  Chat/conversation, idea, titles and agent names are not counted,
+  and secret-looking extra fields are dropped by cleaning as
+  everywhere else. Every production has a real count, so zero-line
+  productions rank last for Most and first for Fewest, plain
+  numeric order both ways), **Most headings** or
+  **Fewest headings** (total headings across the cleaned documents
+  only, a heading being a line of the cleaned document text whose
+  trimmed text starts with one to six `#` characters followed by
+  whitespace, with a letter or digit somewhere after the hashes:
+  seven or more hashes, `#nospace` (no whitespace after the
+  hashes) and a lone `#` or hashes with only punctuation after
+  them never count. Line endings are normalized as for lines, and
+  each document is counted on its own so headings never merge
+  across documents. Chat/conversation, idea, titles and agent
+  names are not counted, and secret-looking extra fields are
+  dropped by cleaning as everywhere else. Every production has a
+  real count, so zero-heading productions rank last for Most and
+  first for Fewest, plain numeric order both ways).
   Sorting combines with search, Demo/Live,
   Pinned-only, tag, status, priority, deadline, progress, assignee,
   budget, location and client (filters pick the set, sort orders it).
   Newest/Oldest are pure date order — a pinned favourite keeps its
   PINNED badge but not the top slot, so use Pinned first or Pinned only
-  to keep favourites on top — while verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags/characters/words/sentences/paragraphs sorts keep
+  to keep favourites on top — while verdict/documents/idea/deadline/progress/priority/assignee/client/location/budget/status/tags/characters/words/sentences/paragraphs/lines/headings sorts keep
   pinned productions ahead inside each group, then newest. Sorting is
   view-only: the sort choice lives only in the dropdown and is never
   stored in history, the history backup or the setup export (never a
@@ -783,7 +810,7 @@ specs them, Cut times them, Memory locks them, Judge gates the pack.
   recorded, Most documents, Longest idea, Deadline soonest,
   Highest progress, Highest priority, Assignee A–Z, Client A–Z,
   Location A–Z, Lowest budget, Highest budget, Status (workflow
-  order), Most tags, Most characters, Fewest characters, Most words, Fewest words, Most sentences, Fewest sentences, Most paragraphs, Fewest paragraphs) combining
+  order), Most tags, Most characters, Fewest characters, Most words, Fewest words, Most sentences, Fewest sentences, Most paragraphs, Fewest paragraphs, Most lines, Fewest lines, Most headings, Fewest headings) combining
   with word search +
   Demo/Live + Pinned only + tag filters; Newest/Oldest are pure date
   order (pinned badge kept, top slot not), other sorts keep pinned
